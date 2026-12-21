@@ -46,10 +46,10 @@ export function drawStructure(
   const style: Style = {
     colour,
     solid: state.solid,
-    flash: state.flash * 0.8,
+    flash: state.flash * 0.4,
     heat: state.heat,
     seed: slot.seed,
-    glow: 0.5 * lit + state.flash * 0.9 + state.shell * 0.25,
+    glow: 0.36 * lit + state.flash * 0.45 + state.shell * 0.12,
   };
   const swell = 1 + state.heat * 0.18;
   draw(brushes, island, slot, x, y, z, state.height * swell, state.reveal, style);
@@ -299,8 +299,8 @@ function drawDense(
     depth: 0.95 * grown,
     height: (2.5 + hash(seed) * 1.1) * grown,
     colour,
-    glow: 0.95 + state.shell * 0.4,
-    flash: state.flash,
+    glow: 0.6 + state.shell * 0.2,
+    flash: state.flash * 0.5,
     heat,
     seed,
   });
@@ -316,8 +316,8 @@ function drawDense(
       turn,
       lean: -0.2,
       colour,
-      glow: 0.8,
-      flash: state.flash,
+      glow: 0.5,
+      flash: state.flash * 0.5,
       heat,
       seed,
     });

@@ -181,10 +181,10 @@ void main() {
     vec3 frame = mix(base, vec3(1.0), 0.45);
     float keep = max(edge, max(hatch * 0.32, front));
     if (solid < 0.5 && keep < 0.2) discard;
-    colour = mix(frame * (edge * 1.5 + hatch * 0.35 + front * 2.4), lined, step(0.5, solid) * solid);
+    colour = mix(frame * (edge * 0.8 + hatch * 0.16 + front * 1.3), lined, step(0.5, solid) * solid);
   }
 
-  colour += base * heat * (0.14 + 0.3 * hash2(vec2(seed, floor(time * 15.0)))) * (0.35 + edge);
+  colour += base * heat * (0.08 + 0.18 * hash2(vec2(seed, floor(time * 15.0)))) * (0.35 + edge);
   colour = mix(colour, mix(base, vec3(1.0), 0.5) * (0.95 + 1.2 * edge), clamp(flash, 0.0, 1.0));
   gl_FragColor = vec4(colour, 1.0);
 }

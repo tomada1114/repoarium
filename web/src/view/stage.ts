@@ -106,7 +106,7 @@ export class Stage {
       preserveDrawingBuffer: true,
     });
     this.renderer.toneMapping = NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1;
     this.scene.add(
       createBackdrop(),
       this.floor,
@@ -119,7 +119,7 @@ export class Stage {
       new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 }),
     );
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new Vector2(1, 1), 0.42, 0.5, 0.62));
+    this.composer.addPass(new UnrealBloomPass(new Vector2(1, 1), 0.24, 0.45, 0.75));
     this.composer.addPass(new OutputPass());
   }
 
@@ -362,11 +362,11 @@ export class Stage {
         colour,
         glow:
           (tile.rim ? 0.42 : 0.05) * lit +
-          energy * 0.5 * flow +
-          wave * 0.5 +
-          arriving * 0.6 +
-          awake * 0.5,
-        flash: arriving * 0.25 + Math.min(0.16, wave * 0.1),
+          energy * 0.22 * flow +
+          wave * 0.28 +
+          arriving * 0.35 +
+          awake * 0.4,
+        flash: arriving * 0.12 + Math.min(0.07, wave * 0.05),
         surface,
         seed: index * 13,
       });
@@ -383,14 +383,20 @@ export class Stage {
       const state = slotState(touches[slotIndex] ?? [], mine, t);
       const reach = Math.hypot(slot.x, slot.z) / 9;
       const flow = Math.max(0, 1 - Math.abs(((t * 0.32 - reach) % 1) + 0.5) * 6);
-      drawStructure(this.brushes, island, slot, state, lit + energy * flow * 0.9);
+      drawStructure(this.brushes, island, slot, state, lit + energy * flow * 0.4);
       const x = island.x + slot.x;
       const y = island.y + slot.top;
       const z = island.z + slot.z;
       this.drawShards(x, y, z, touches[slotIndex] ?? [], slot.seed, colour, t);
       if (state.heat > 0.05) this.drawHeat(x, y, z, slot.seed, state.heat, t);
       if (mine !== undefined) {
-        this.beams.add({ x, y, z }, 0.9, 13, colour, pulse(t, mine.settle, 0.35) * 0.9);
+        this.beams.add(
+          { x, y, z },
+          0.9,
+          13,
+          colour,
+          pulse(t, mine.settle, 0.35) * 0.35,
+        );
       }
       if (island.kind === "foundry" && state.solid > 0.5) {
         this.drawEmbers(x, y + 1, z, slot.seed, t);
@@ -585,16 +591,16 @@ export class Stage {
       drawNavigator(this.actorBrushes, at, state, navigator.look, scale, t);
 
       // Arriving, and waking from rest, both come with a shaft of light.
-      this.beams.add(at, 1.3, 24, accent, pulse(t, navigator.enter, 0.35) * 1.2);
+      this.beams.add(at, 1.3, 24, accent, pulse(t, navigator.enter, 0.3) * 0.5);
       let woken = 0;
       for (const [i, cue] of navigator.cues.entries()) {
         if (cue.act !== "rest" && navigator.cues[i - 1]?.act === "rest") {
           woken = Math.max(woken, pulse(t, cue.at, 0.9));
         }
       }
-      this.beams.add(at, 1.6, 26, accent, woken * 1.3);
+      this.beams.add(at, 1.6, 26, accent, woken * 0.9);
       if (state.condition === "active") {
-        this.beams.add(at, 1.2, 15, accent, 0.22);
+        this.beams.add(at, 1.2, 15, accent, 0.1);
         this.drawAct(at, island, navigator.cues, state.act, state.since, accent, t);
       }
       if (state.running > 0) {

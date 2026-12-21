@@ -33,7 +33,7 @@ export function drawNavigator(
   const size = scale * state.presence;
   const sin = Math.sin(state.facing);
   const cos = Math.cos(state.facing);
-  const lit = resting ? 0 : focused ? 0.3 + breath * 0.8 : 1.1;
+  const lit = resting ? 0 : focused ? 0.25 + breath * 0.6 : 0.8;
   const dim = resting ? 0.42 : 1;
 
   const part = (
