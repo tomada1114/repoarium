@@ -5,7 +5,8 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { launch, openerFor, parseCommand, run, USAGE } from "../src/cli.js";
+import { agentHomes, launch, openerFor, parseCommand, run, USAGE } from "../src/cli.js";
+import { FolderError } from "../src/locate.js";
 
 describe("parseCommand", () => {
   it.each([["--help"], ["-h"]])("shows help on %s", (flag) => {
@@ -25,6 +26,15 @@ describe("parseCommand", () => {
   });
 
   it.each([
+    { argv: ["inspect"], folders: [] },
+    { argv: ["inspect", "a", "../b"], folders: ["a", "../b"] },
+  ])("inspects $folders on $argv", ({ argv, folders }) => {
+    expect(parseCommand(argv)).toEqual({ kind: "inspect", folders });
+  });
+
+  it.each([
+    { argv: ["inspect", "--port", "1"] },
+    { argv: ["inspect", "--no-open"] },
     { argv: ["--unknown"] },
     { argv: ["unexpected"] },
     { argv: ["--help=false"] },
@@ -35,6 +45,16 @@ describe("parseCommand", () => {
     { argv: ["--port", "65536"] },
   ])("rejects $argv", ({ argv }) => {
     expect(parseCommand(argv).kind).toBe("invalid");
+  });
+});
+
+describe("agentHomes", () => {
+  it.each([
+    [{}, "/home/me/.claude", "/home/me/.codex"],
+    [{ CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" }, "/home/me/.claude", "/home/me/.codex"],
+    [{ CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" }, "/c", "/x"],
+  ])("follows %j", (env, claudeHome, codexHome) => {
+    expect(agentHomes(env, "/home/me")).toEqual({ claudeHome, codexHome });
   });
 });
 
@@ -79,7 +99,14 @@ describe("run", () => {
     rmSync(webRoot, { recursive: true, force: true });
   });
 
-  const host = () => ({ webRoot, out: vi.fn(), err: vi.fn(), open: vi.fn() });
+  const snapshot = { at: 1, islands: [], navigators: [] };
+  const host = () => ({
+    webRoot,
+    out: vi.fn(),
+    err: vi.fn(),
+    open: vi.fn(),
+    inspect: vi.fn(() => Promise.resolve(snapshot)),
+  });
 
   it("prints help to standard output", async () => {
     const around = host();
@@ -92,6 +119,26 @@ describe("run", () => {
     expect(await run(["--nope"], around)).toEqual({ exitCode: 2 });
     expect(around.err).toHaveBeenCalledOnce();
     expect(around.out).not.toHaveBeenCalled();
+  });
+
+  it("prints the snapshot as JSON and starts nothing", async () => {
+    const around = host();
+    expect(await run(["inspect", "folder"], around)).toEqual({ exitCode: 0 });
+    expect(around.inspect).toHaveBeenCalledWith(["folder"]);
+    expect(JSON.parse(String(around.out.mock.calls[0]?.[0]))).toEqual(snapshot);
+    expect(around.open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a folder it cannot read", new FolderError(new Error("/private/path"))],
+    ["anything else", new Error("/private/path")],
+  ])("exits with 1 on %s without repeating what was read", async (_label, error) => {
+    const around = host();
+    around.inspect.mockRejectedValue(error);
+    expect(await run(["inspect"], around)).toEqual({ exitCode: 1 });
+    expect(around.out).not.toHaveBeenCalled();
+    expect(around.err).toHaveBeenCalledOnce();
+    expect(around.err).not.toHaveBeenCalledWith(expect.stringContaining("/private"));
   });
 
   it("exits with 1 when the page is missing", async () => {

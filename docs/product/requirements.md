@@ -133,10 +133,21 @@ What is taken from an agent's records is time, kind of tool and place only.
   ones inside a folder. Nothing else is searched.
 - An unreadable or changed record format never breaks the world: it runs on Git alone.
 
-**Codex is not assumed to work.** Finished Codex session files have been inspected and
-carry time, working folder, turn start and end, commands and file changes. Where and how
-a file grows _while Codex is running_ is unverified, and no code may rely on it until it
-has been observed.
+**Codex while it runs** was observed on 2026-12-21 with Codex Desktop 0.179.0, over 7
+minutes and 91 writes. One file per session, `sessions/<year>/<month>/<day>/rollout-*`,
+only ever grows, by whole lines, about 0.05 s after the time written on the line. A
+finished command is recorded only when it ends, so a long one is a silence (170 s seen)
+inside a reply that has not ended. The Codex CLI and IDE extension have not been
+observed; an unknown line still gives its time and nothing else.
+
+What the readers do with it _(proposal)_:
+
+- A session without a record for 30 minutes has no navigator.
+- A worktree counts as its repository. Only your own commits are sent, matched by the
+  `user.email` and `author.email` Git knows there.
+- Districts are sent as numbers and file counts, without the folder's name.
+- Lockfiles, generated and vendored files are left out before anything is counted.
+- Hidden folders and shell scripts do not decide the main language.
 
 ## 6. Safety _(proposal)_
 
@@ -144,7 +155,10 @@ has been observed.
   `-c core.fsmonitor=false`; diffs add `--no-ext-diff --no-textconv`.
 - A repository's own `filter.*.clean` can run a command during `git status` or
   `git diff`. No reliable way to stop that is known yet; until one is, an affected
-  island shows no uncommitted change.
+  island shows no uncommitted change. Affected means that a tracked file has a filter
+  attribute for which such a program is configured.
+- Submodules are not looked into, signatures are not checked and no transport is
+  allowed, because each can run a program or connect.
 - The server listens on `127.0.0.1`, checks Host and Origin, and requires a token made
   for each start. The page's CSP forbids outside connections. Fonts are bundled.
 

@@ -87,7 +87,7 @@ edit is slow enough that it stops being run at all.
 ## Architecture
 
 ```
-src/          # the command: options, local server; Node, no dependencies
+src/          # the command: options, local server, readers of agents and Git (no dependencies)
 web/
 ├── index.html
 └── src/

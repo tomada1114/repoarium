@@ -4,8 +4,8 @@
 
 Every repository you work in, as an island growing in one cyberspace.
 
-> **Status: a prototype of the look.** It shows made-up repositories and reads nothing
-> on your computer. Nothing is published to npm yet.
+> **Status: in development.** The page shows made-up repositories and reads nothing on
+> your computer; only `inspect` reads. Nothing is published to npm yet.
 
 ## Try it
 
@@ -23,6 +23,18 @@ Requires Node.js 22 or newer to run; development uses Node.js 24. It opens
   Escape to move back, arrow keys to turn.
 - **Save video / Save image** — a square MP4 or PNG, encoded in the page. Use a recent
   Chrome.
+
+## See what it would read
+
+```sh
+node dist/cli.js inspect            # the repositories in your agents' records
+node dist/cli.js inspect ~/projects # and the ones inside a folder
+```
+
+This prints, as JSON, exactly what the page will receive: repository names, and times,
+amounts and kinds of activity. Conversation, commands, code, commit messages, file and
+folder names and other people's names are never in it. It needs Git, reads the session
+files of Claude Code and Codex, and can take half a minute with a very large history.
 
 ## What it will never do
 
