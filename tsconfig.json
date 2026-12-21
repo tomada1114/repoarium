@@ -32,7 +32,7 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["src", "tests", "scripts", ".claude/skills", "*.ts", "*.mts", "*.mjs"],
+  "include": ["src", "tests", "scripts", ".agents/skills", "*.ts", "*.mts", "*.mjs"],
   // A `tests/fixtures/` file is malformed on purpose, so type-checking it
   // reports the very defect a test asserts on.
   "exclude": ["tests/fixtures/**"]

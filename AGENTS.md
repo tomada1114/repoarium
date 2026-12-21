@@ -7,19 +7,30 @@ to check a change, and which decisions need a human. `CLAUDE.md` only imports it
 Machine-enforceable rules are not written down here. `eslint.config.mjs`,
 `tsconfig.json`, `.prettierrc.json`, `vitest.config.ts` and `pnpm-workspace.yaml` are
 the source of truth for those, and running the gate is how you learn them. The
-conventions of a particular kind of work live in `.claude/rules/` (loaded when a
-matching file is opened) and `.claude/skills/` (loaded when the task matches a
-description).
+conventions of a particular kind of work live in `.agents/skills/` (loaded when the task
+matches a description).
 
 Everything an agent needs is in this repository. A cloud session starts with nothing
 else — no personal skills, sub-agents or settings — so never rely on one being present.
 
 ## Overview
 
-An ESM-only TypeScript package published to npm. Development runs on Node >= 24, while a
-generated `node-library` chooses its published `engines.node` floor during bootstrap.
-pnpm 11 is the package manager, used through Corepack. A package may also ship one
-command entry in `src/cli.ts`; that command is not an import surface.
+`npx repoarium` opens one floating cyberspace in which every repository you work in is
+an island. You can tell that Claude Code or Codex is working from the state of the
+world, and a 20-second video of it growing is made to be shared.
+[docs/product/requirements.md](docs/product/requirements.md) says what it is, what is
+undecided, and which stage comes next; read it before designing anything a user sees.
+
+- **What decides between options:** fun to watch, striking, cool enough to share,
+  something anyone wants to try — in that order.
+- **Never:** write to a repository, an agent's configuration or the home directory; call
+  an LLM; open a network connection beyond `127.0.0.1`; read out conversation, command
+  text, diffs or commit messages; borrow an existing franchise's names or designs.
+- **Not in the first release:** requirements section 8.
+
+It is an ESM-only TypeScript command published to npm, with no import surface.
+Development runs on Node 24; the published floor is `engines.node`. pnpm 11 is the
+package manager, used through Corepack.
 
 ## Setup
 
@@ -31,14 +42,16 @@ blocks a secret from being committed, and it exists only once it is installed.
 
 ```sh
 pnpm check:quick   # format check, lint, typecheck, tests — the everyday gate
-pnpm check         # the full gate, including build, docs, and packaging
+pnpm check         # the full gate, including build and packaging
+pnpm dev           # the page with made-up data, reloading on edit
 pnpm fix           # ESLint autofix, then Prettier
 pnpm test          # tests only
 pnpm test:coverage # tests with the coverage thresholds enforced
-pnpm build         # emit dist/ from src/
+pnpm test:e2e      # open the built page in a real browser
+pnpm agents:sync   # copy skills and sub-agents for the other agent
+pnpm build         # emit dist/ from src/ and web/
 pnpm package:check # build and pack once, then run every artifact check
 pnpm package:smoke # install the tarball into throwaway consumers and run it
-pnpm docs:build    # TypeDoc into docs/api/
 pnpm repo:labels   # create/update GitHub labels from .github/labels.yml
 ```
 
@@ -50,11 +63,10 @@ pre-commit hook runs a staged-file-scoped version of the same tools before every
 Nothing — not a hook, not a workflow — defines a check of its own; they all call these
 scripts.
 
-Development and source checks stay on Node 24. A generated `node-library` may publish a
-different bare `>=N` floor through bootstrap's `--node-engines` option (default `>=24`);
-the `package-floor` CI job builds and packs on Node 24, then consumes that artifact with
-`pnpm --config.runtime-on-fail=ignore run package:smoke -- --pack-dir .smoke` on the
-selected floor. The override is only for that compatibility check. Never relax
+Development and source checks stay on Node 24. The published floor is lower, so the
+`package-floor` CI job builds and packs on Node 24, then consumes that artifact with
+`pnpm --config.runtime-on-fail=ignore run package:smoke -- --pack-dir .smoke` on that
+floor. The override is only for that compatibility check. Never relax
 `devEngines.runtime`'s `onFail: error` for normal development or source checks.
 
 ## Validating a change
@@ -62,50 +74,53 @@ selected floor. The override is only for that compatibility check. Never relax
 Run the narrowest check that can fail, then the gate. Reaching for `pnpm check` on every
 edit is slow enough that it stops being run at all.
 
-| What you changed                         | The narrowest check that can fail                                                 |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| A module under `src/`                    | `pnpm exec vitest run tests/<module>.test.ts`                                     |
-| Anything reachable from `src/index.ts`   | `pnpm check` — only `package:smoke` sees the published `.d.ts` as a consumer does |
-| A test                                   | `pnpm exec vitest run tests/<name>.test.ts`                                       |
-| A script under `scripts/`                | `pnpm exec vitest run tests/<script>.test.ts`                                     |
-| TSDoc comments                           | `pnpm docs:build`                                                                 |
-| A skill, rule, or agent under `.claude/` | `pnpm exec vitest run tests/skills-frontmatter.test.ts`, then `pnpm fix`          |
-| `package.json`, `pnpm-workspace.yaml`    | `pnpm install`, then `pnpm check`                                                 |
-| Markdown                                 | `pnpm fix`                                                                        |
+| What you changed                         | The narrowest check that can fail                                       |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| A module under `src/` or `web/src/core/` | `pnpm exec vitest run tests/<module>.test.ts`                           |
+| Anything drawn                           | `pnpm dev` and look at it, then `pnpm build && pnpm test:e2e`           |
+| A test                                   | `pnpm exec vitest run tests/<name>.test.ts`                             |
+| A script under `scripts/`                | `pnpm exec vitest run tests/<script>.test.ts`                           |
+| A skill under `.agents/skills/`          | `pnpm fix`, `pnpm agents:sync`, then `tests/skills-frontmatter.test.ts` |
+| `package.json`, `pnpm-workspace.yaml`    | `pnpm install`, then `pnpm check`                                       |
+| Markdown                                 | `pnpm fix`                                                              |
 
 ## Architecture
 
 ```
-src/
-├── index.ts      # the public contract: the only module consumers can import
-├── cli.ts        # optional command entry; not an import surface
-├── internal/     # private; never re-exported from index.ts
-└── *.ts          # implementation modules, re-exported by name from index.ts
+src/          # the command: options, local server; Node, no dependencies
+web/
+├── index.html
+└── src/
+    ├── core/ # what the world is at time t: pure, no DOM, no clock
+    ├── view/ # draws that moment with Three.js, encodes the video
+    └── main.ts
 ```
 
-`src/index.ts` is the single consumer-importable entry point of the published contract.
-`scripts/*.mjs` is repository automation that never ships. Three facts hold for every
+`scripts/*.mjs` is repository automation that never ships. Two facts hold for every
 change, because no config can check whether a change was meant:
 
-- Adding or removing a line in `src/index.ts`, or an entry in `package.json`'s
-  `exports`/`files`, changes the published contract. Decide it deliberately.
-- An error's `code` is contract; its `message` is not. Tests and callers match on the
-  class and `code`, never the message.
-- A public-surface change lands in one pull request with its tests, type tests, README
-  example and a `Release impact:` line (`release-impact` owns the semver call).
+- Options, exit codes, what is read and what the page shows are the published contract.
+  A change to them carries its tests, README and a `Release impact:` line in one pull
+  request (`release-impact` owns the semver call).
+- An error's `code` is contract; its `message` is not.
 
-## Rules, skills and sub-agents
+## Skills and sub-agents
 
-`.claude/rules/src.md` and `.claude/rules/tests.md` load once a matching file is opened,
-which is after a design is under way: read the rule for each area a change touches
-before designing it.
+This repository is developed from both Claude Code and Codex, on equal terms. Guidance
+has one source and a generated copy; `pnpm agents:check` fails when they drift.
 
-Each skill under `.claude/skills/` owns one kind of work; its `description` says when.
-Skills are edited in place; `authoring-skills` holds how they are checked.
+| What            | Edit                                                 | Generated              |
+| --------------- | ---------------------------------------------------- | ---------------------- |
+| This file       | `AGENTS.md`                                          | `CLAUDE.md` imports it |
+| Skills          | `.agents/skills/`                                    | `.claude/skills/`      |
+| Sub-agent tiers | nowhere here: `.claude/agents/` is generated outside | `.codex/agents/`       |
 
-`.claude/agents/` defines the sub-agent tiers `executor`, `architect`, `scout` and
-`worker`. Delegate by naming a tier as `subagent_type`, never with a bare `model`: each
-tier file carries its model, effort and instructions, and a bare `model` drops them.
+Each skill owns one kind of work; its `description` says when. Read `writing-source`
+before designing a change to `src/` or `web/`, and `authoring-skills` before editing a
+skill.
+
+The sub-agent tiers are `executor`, `architect`, `scout` and `worker`. Delegate by
+naming a tier, never a bare model: each tier file carries its effort and instructions.
 Pick the tier by its `description`. Most work needs no delegation, and a decision that
 needs this conversation stays with the main session. Repository prose names tiers by
 role only, never a model or an effort level.
@@ -156,7 +171,7 @@ skill fires. Which layer enforces what, and what none of them sees, is `changing
 - All committed code, comments, configuration, and public documentation are in English.
 - **A comment carries only what the code cannot** — a non-obvious why, a trap the next
   edit would spring, an external constraint. Default to none and keep the rest to a line
-  or two. TSDoc on the published surface is a contract and stays.
+  or two.
 - Do what was asked; nothing more. Prefer editing an existing file to creating a new
   one, and do not add documentation files that were not requested.
 - Note improvements you spot outside the current scope instead of making them.

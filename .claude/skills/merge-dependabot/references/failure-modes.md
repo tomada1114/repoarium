@@ -20,14 +20,14 @@ error. The PR bumps one package, and the name in the error is a different one.
 
 **Cause:** `pnpm-workspace.yaml` sets `strictPeerDependencies: true`, so an unmet or
 conflicting peer range is a hard failure rather than a warning. The standing example is
-`typescript`: `typescript-eslint` and `typedoc` cap their peer support below the current
-major (`managing-dependencies` has the ceiling; `package.json` has the range). A PR
-proposing the next major fails here and is **correct to fail**.
+`typescript`: `typescript-eslint` caps its peer support below the current major
+(`managing-dependencies` has the ceiling; `package.json` has the range). A PR proposing
+the next major fails here and is **correct to fail**.
 
 **Fix:** hold the PR. Raising this ceiling is a coordinated multi-package upgrade — all
-of `typescript`, `typescript-eslint` and `typedoc` at once — not a routine bump. Never
-add an override or relax the setting to land it. Say so in the report and let a human
-schedule the upgrade.
+of `typescript` and `typescript-eslint` at once — not a routine bump. Never add an
+override or relax the setting to land it. Say so in the report and let a human schedule
+the upgrade.
 
 ## F2 — Lockfile out of step with the manifest
 
@@ -78,7 +78,7 @@ wants. Never silence it with `@ts-expect-error` or an `eslint-disable` to land t
 ## F5 — Test or coverage failure
 
 **Symptom:** lint and types pass; `pnpm run test:coverage` fails, or coverage drops
-below one of the floors in `vitest.config.ts` (see `.claude/rules/tests.md`).
+below one of the floors in `vitest.config.ts` (see `writing-tests`).
 
 **Fix:** this is a real signal. Read the failure. Hold the PR and report it — do not
 chase coverage by editing tests to accommodate a dependency you have not decided to

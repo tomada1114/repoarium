@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>repoarium</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <canvas id="world" aria-label="Floating islands, one for each repository"></canvas>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+    <div id="names" aria-hidden="true"></div>
+    <p id="status" role="status"></p>
+    <nav aria-label="World">
+      <button id="growth" type="button">Watch it grow</button>
+      <button id="live" type="button">Live</button>
+      <button id="turn" type="button">Turn</button>
+      <button id="video" type="button">Save video</button>
+      <button id="image" type="button">Save image</button>
+    </nav>
+  </body>
+</html>

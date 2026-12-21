@@ -13,13 +13,12 @@ interface RunResult {
   stderr: string;
 }
 
-// scripts/verify-package.mjs's `runCheck` and `main` run publint, attw and
+// scripts/verify-package.mjs's `runCheck` and `main` run publint and
 // the consumer smoke test as child scripts through runNode(), and resolve
 // publint's entry point through resolveDependencyBin(). Mocking both at the
-// scripts/lib/node-tools.mjs boundary (the conventions in .claude/rules/tests.md,
-// following the pattern tests/check-attw.test.ts and
-// tests/smoke-package.test.ts already established for this same module)
-// exercises every outcome without spawning a real publint/attw/npm process.
+// scripts/lib/node-tools.mjs boundary (the conventions in the writing-tests skill,
+// following tests/smoke-package.test.ts)
+// exercises every outcome without spawning a real publint/npm process.
 const runNodeMock =
   vi.fn<
     (
@@ -74,14 +73,12 @@ describe("runCheck", () => {
   });
 
   it("returns false and reports ERR_PACKAGE_VERIFY_FAILED naming the label when the check fails", () => {
-    runNodeMock.mockReturnValue({ status: 1, stdout: "", stderr: "types are wrong\n" });
+    runNodeMock.mockReturnValue({ status: 1, stdout: "", stderr: "bin is missing\n" });
 
-    expect(runCheck("Are the Types Wrong?", "/fake/attw.js", ["tarball.tgz"])).toBe(
-      false,
-    );
-    expect(stderrSpy).toHaveBeenCalledWith("types are wrong\n");
+    expect(runCheck("smoke", "/fake/smoke.js", ["tarball.tgz"])).toBe(false);
+    expect(stderrSpy).toHaveBeenCalledWith("bin is missing\n");
     expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringMatching(/ERR_PACKAGE_VERIFY_FAILED: Are the Types Wrong\?/),
+      expect.stringMatching(/ERR_PACKAGE_VERIFY_FAILED: smoke/),
     );
   });
 });
@@ -102,17 +99,15 @@ describe("main", () => {
     expect(runNodeMock).not.toHaveBeenCalled();
   });
 
-  it("runs publint, attw and the smoke test in order and returns 0 when all pass", () => {
+  it("runs publint and the smoke test in order and returns 0 when all pass", () => {
     runNodeMock.mockReturnValue({ status: 0, stdout: "", stderr: "" });
     const tarball = path.resolve("dist/package.tgz");
 
     expect(main(["--tarball", "dist/package.tgz"])).toBe(0);
-    expect(runNodeMock).toHaveBeenCalledTimes(3);
+    expect(runNodeMock).toHaveBeenCalledTimes(2);
     expect(runNodeMock.mock.calls[0]?.[1]).toEqual([tarball, "--strict"]);
     expect(runNodeMock.mock.calls[1]?.[1]).toEqual(["--tarball", tarball]);
-    expect(runNodeMock.mock.calls[1]?.[0]).toContain("check-attw.mjs");
-    expect(runNodeMock.mock.calls[2]?.[1]).toEqual(["--tarball", tarball]);
-    expect(runNodeMock.mock.calls[2]?.[0]).toContain("smoke-package.mjs");
+    expect(runNodeMock.mock.calls[1]?.[0]).toContain("smoke-package.mjs");
     expect(logSpy).toHaveBeenCalledWith(
       expect.stringMatching(/package-verify: all checks passed/),
     );
@@ -128,10 +123,9 @@ describe("main", () => {
   it("runs every check when only a later one fails", () => {
     runNodeMock
       .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" })
-      .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" })
       .mockReturnValueOnce({ status: 1, stdout: "", stderr: "smoke failed\n" });
 
     expect(main(["--tarball", "dist/package.tgz"])).toBe(1);
-    expect(runNodeMock).toHaveBeenCalledTimes(3);
+    expect(runNodeMock).toHaveBeenCalledTimes(2);
   });
 });

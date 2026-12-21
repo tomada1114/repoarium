@@ -23,21 +23,18 @@ git log --oneline origin/main..HEAD
 git diff --stat origin/main...HEAD
 ```
 
-Run `pnpm check` (or `pnpm check:quick` when nothing reachable from `src/index.ts` or
-packaging changed). A red gate is fixed first, never worked around.
+Run `pnpm check` (or `pnpm check:quick` when neither `src/`, `web/` nor packaging
+changed). A red gate is fixed first, never worked around.
 
 ## 2. What the change owes
 
-Judge the diff against what a consumer can observe — a signature, a default, runtime
-behavior, an error `code`, the supported Node range, an install step:
+Judge the diff against what a consumer can observe — an option, a default, the page,
+runtime behavior, an error `code`, the supported Node range, an install step:
 
 - **Release:** decide the level with `release-impact` and write one of its two literal
   lines. Nothing observable changed → `Release impact: no — <why>`.
-- **Docs:** when something observable changed, update the README example, the affected
-  hand-written `docs/` page, and the TSDoc of the changed symbol, in this PR.
-  `docs/api/` is generated; never edit it. `tests/docs.test.ts` compiles every README
-  and `@example` snippet, so a stale snippet fails the gate. `CHANGELOG.md` is written
-  by release PRs, not here.
+- **Docs:** when something observable changed, update the README and the affected
+  `docs/` page in this PR. `CHANGELOG.md` is written by release PRs, not here.
 - **Gate changes:** a changed workflow or tool config states in the body what moved and
   why (`changing-gates`).
 

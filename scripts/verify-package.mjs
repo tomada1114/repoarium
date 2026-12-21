@@ -2,7 +2,7 @@
 // Run every publish-artifact check against one already-packed tarball.
 //
 // Keeping resolution here prevents local checks and the release workflow from
-// accidentally rebuilding between publint, attw, the consumer smoke test, and
+// accidentally rebuilding between publint, the consumer smoke test, and
 // publication.
 import console from "node:console";
 import path from "node:path";
@@ -15,8 +15,7 @@ import { findSingleTarball } from "./lib/tarball.mjs";
 
 const USAGE = `Usage: node scripts/verify-package.mjs (--pack-dir <dir> | --tarball <file>)
 
-Runs publint, Are the Types Wrong?, and the consumer smoke test against one
-already-packed tarball.
+Runs publint and the consumer smoke test against one already-packed tarball.
 
 Exit codes:
   0  every artifact check passed
@@ -73,7 +72,7 @@ export function resolveTarballArgument(argv) {
  * @remarks
  * Exported so `tests/verify-package.test.ts` can exercise both outcomes
  * directly, mocking `runNode` at the subprocess boundary rather than running
- * a real publint/attw/smoke check for every case.
+ * a real publint/smoke check for every case.
  */
 export function runCheck(label, script, args) {
   console.log(`package-verify: ${label}`);
@@ -114,11 +113,6 @@ export function main(argv) {
   console.log(`package-verify: artifact ${path.basename(tarball)}`);
   const checks = [
     { label: "publint", script: publint, args: [tarball, "--strict"] },
-    {
-      label: "Are the Types Wrong?",
-      script: fileURLToPath(new URL("check-attw.mjs", import.meta.url)),
-      args: ["--tarball", tarball],
-    },
     {
       label: "consumer smoke test",
       script: fileURLToPath(new URL("smoke-package.mjs", import.meta.url)),

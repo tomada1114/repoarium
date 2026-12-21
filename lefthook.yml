@@ -66,6 +66,11 @@ pre-commit:
           - name: test:related
             run: pnpm run test:related {staged_files}
 
+          # The committed copies for the other agent must match their source.
+          - name: agents:check
+            glob: "{.agents,.claude,.codex}/**"
+            run: pnpm run agents:check
+
           # Secret checks against staged paths and file contents.
           # No glob: this is the layer that must see every staged file,
           # whatever its extension — see scripts/check-staged.mjs's header

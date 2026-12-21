@@ -7,14 +7,14 @@ import { describe, expect, it } from "vitest";
 // A malformed skill is the one failure no other gate can see. Prettier formats
 // the file and `typos` spell-checks it, so a SKILL.md whose `name` disagrees
 // with its directory — or whose frontmatter does not parse at all — passes
-// every check and simply never loads in Claude Code. Nothing reports it; the
+// every check and simply never loads in either agent. Nothing reports it; the
 // skill is just silently absent.
 //
 // The frontmatter this repository writes is deliberately small (two keys, one
 // of them a folded block scalar), so it is parsed here rather than by adding a
 // YAML dependency for a file format the repository itself controls.
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const skillsDirectory = path.join(repoRoot, ".claude", "skills");
+const skillsDirectory = path.join(repoRoot, ".agents", "skills");
 
 /**
  * The frontmatter keys a skill in this repository may declare. Claude Code

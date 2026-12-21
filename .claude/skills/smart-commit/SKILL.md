@@ -31,8 +31,8 @@ branch before committing when a PR is the likely next step.
 The pre-commit hook's staged check (`scripts/check-staged.mjs`) blocks secret-shaped
 paths and content; do not keep a second list here. What stays with you: a harmless name
 holding a real secret, personal data, generated output (`dist/`, `coverage/`,
-`docs/api/` — gitignored, so one showing up means something is wrong), and anything the
-user plainly did not mean to commit. Leave those unstaged and say so.
+`test-results/` — gitignored, so one showing up means something is wrong), and anything
+the user plainly did not mean to commit. Leave those unstaged and say so.
 
 ## 3. Group
 
@@ -45,7 +45,7 @@ One commit per concern, each meaningful on its own. Prefix by what changed:
 | `README.md`, `docs/`, TSDoc-only edits         | `docs:`                                  |
 | `package.json` dependencies + `pnpm-lock.yaml` | `deps:` (always together)                |
 | `.github/`                                     | `ci:`                                    |
-| `scripts/`, configs, `.claude/`                | `chore:` (or `build:` for the build)     |
+| `scripts/`, configs, `.agents/`, `.claude/`    | `chore:` (or `build:` for the build)     |
 
 Add `!` and a `BREAKING CHANGE:` footer when the public contract breaks. A change and
 the test that covers it belong in the same commit.

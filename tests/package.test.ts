@@ -465,9 +465,9 @@ describe("inspectPackageEntries", () => {
 
   it("exposes the deliberately reviewable package limits", () => {
     expect(PACKAGE_LIMITS).toEqual({
-      maxUnpackedBytes: 1024 * 1024,
+      maxUnpackedBytes: 2 * 1024 * 1024,
       maxFileCount: 200,
-      maxSingleFileBytes: 128 * 1024,
+      maxSingleFileBytes: 1280 * 1024,
     });
   });
 
@@ -552,12 +552,7 @@ describe("requiredEntryPaths", () => {
           : [];
 
     expect(requiredEntryPaths(manifest)).toEqual(
-      [
-        ...binPaths.map((file) => file.replace(/^\.\//, "")),
-        "dist/index.d.ts",
-        "dist/index.js",
-        "package.json",
-      ].sort(),
+      [...binPaths.map((file) => file.replace(/^\.\//, "")), "package.json"].sort(),
     );
   });
 });

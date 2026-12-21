@@ -10,18 +10,17 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import vitestConfig from "../vitest.config.js";
 
-// `.claude/skills/` and `.claude/rules/` are hand-edited source, so every
-// tool must check them: a skill file that is checked nowhere drifts unlinted
-// and unformatted with CI green. `.claude/agents/` is the opposite case: the
-// tier files are generated outside this repository, and reformatting or
-// spell-fixing them here would only drift them from their source.
+// `.agents/skills/` is hand-edited source, so every tool must check it: a skill
+// file that is checked nowhere drifts with CI green. `.claude/agents/`,
+// `.claude/skills/` and `.codex/agents/` are generated, and reformatting or
+// spell-fixing a copy would only drift it from its source.
 //
 // Both tools are asked through their own APIs rather than by spawning their
 // CLIs. A subprocess reports "ignored" and "could not run at all" with the same
 // exit code, so an exit-status assertion passes on a run where the tool never
 // started — which is what the minimum-Node CI leg does to a nested `pnpm exec`.
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const skill = ".claude/skills/merge-dependabot";
+const skill = ".agents/skills/merge-dependabot";
 const tiers = ".claude/agents";
 const fixtures = "tests/fixtures/";
 
@@ -80,17 +79,21 @@ async function ignoredByPrettier(relative: string): Promise<boolean> {
   return info.ignored;
 }
 
-describe("the .claude/skills scripts in eslint.config.mjs", () => {
+describe("the .agents/skills scripts in eslint.config.mjs", () => {
   // Every path here is `.mjs` on purpose. ESLint answers `isPathIgnored: true`
   // for anything no flat-config entry matches, so a `.md` or `.py` probe comes
   // back ignored whether or not the ignore list mentions it — see the last case
   // in this block, which pins that behavior so the trap stays visible.
   it.each([
-    ["a file directly under .claude/skills", ".claude/skills/probe.mjs"],
+    ["a file directly under .agents/skills", ".agents/skills/probe.mjs"],
     ["a file in a skill directory", `${skill}/scripts/survey-prs.mjs`],
     ["a nested file in a skill", `${skill}/lib/nested/helper.mjs`],
   ])("lints %s", async (_label, relative) => {
     expect(await ignoredByEslint(relative)).toBe(false);
+  });
+
+  it("ignores the generated copy", async () => {
+    expect(await ignoredByEslint(".claude/skills/x/scripts/x.mjs")).toBe(true);
   });
 
   it("still ignores agent-session worktrees", async () => {
@@ -115,8 +118,8 @@ describe("the CLI-only no-console boundary in eslint.config.mjs", () => {
   it.each([
     ["the CLI entry", "src/cli.ts", 0],
     ["a nested CLI module", "src/cli/commands.ts", 0],
-    ["the public library entry", "src/index.ts", 2],
-    ["a private library module", "src/internal/assert.ts", 2],
+    ["the server", "src/server.ts", 2],
+    ["a page module", "web/src/main.ts", 2],
   ])("sets no-console to %s for %s", async (_label, relative, expected) => {
     const config = (await eslint.calculateConfigForFile(
       path.join(repoRoot, relative),
@@ -133,7 +136,6 @@ describe("the .claude entries in .prettierignore", () => {
     ["a skill's SKILL.md", `${skill}/SKILL.md`],
     ["a nested reference in a skill", `${skill}/references/failure-modes.md`],
     ["a skill script", `${skill}/scripts/survey-prs.mjs`],
-    ["a path-scoped rule", ".claude/rules/src.md"],
   ])("formats %s", async (_label, relative) => {
     expect(await ignoredByPrettier(relative)).toBe(false);
   });
@@ -141,6 +143,7 @@ describe("the .claude entries in .prettierignore", () => {
   it.each([
     ["a nested file under the tier directory", `${tiers}/nested/probe.md`],
     ["a tier file", `${tiers}/executor.md`],
+    ["a copied skill", ".claude/skills/smart-commit/SKILL.md"],
     ["an agent-session worktree", ".claude/worktrees/probe/README.md"],
   ])("ignores %s", async (_label, relative) => {
     expect(await ignoredByPrettier(relative)).toBe(true);
@@ -169,12 +172,12 @@ describe("the generated/ignored tree stays consistent across tooling", () => {
   // Build/doc output nobody commits: .gitignore keeps it out of git
   // entirely, so there is nothing in it for ESLint, Prettier, or typos to
   // usefully check either.
-  const BUILD_OUTPUT = ["dist/", "coverage/", "docs/api/"];
+  const BUILD_OUTPUT = ["dist/", "coverage/", "test-results/"];
 
-  // Tracked, but generated outside this repository: no tool here checks it.
-  const GENERATED_TIERS = ".claude/agents/";
+  // Tracked, but generated: no tool here checks it.
+  const GENERATED = [".claude/agents/", ".claude/skills/", ".codex/agents/"];
   // Tracked, hand-edited source: every tool checks it.
-  const AGENT_SOURCE = [".claude/skills/", ".claude/rules/"];
+  const AGENT_SOURCE = ".agents/skills/";
 
   const gitignoreLines = readFileSync(path.join(repoRoot, ".gitignore"), "utf8")
     .split("\n")
@@ -192,20 +195,21 @@ describe("the generated/ignored tree stays consistent across tooling", () => {
     },
   );
 
-  it.each([GENERATED_TIERS, ...AGENT_SOURCE])(
+  it.each([...GENERATED, AGENT_SOURCE])(
     "does not gitignore the tracked %s",
     (entry) => {
       expect(gitignoreLines).not.toContain(entry);
     },
   );
 
-  it("excludes the externally generated .claude/agents tier files from typos, like Prettier", () => {
-    expect(typosExclude).toContain(GENERATED_TIERS);
+  it.each(GENERATED)("excludes the generated %s from typos, like Prettier", (entry) => {
+    expect(typosExclude).toContain(entry);
   });
 
-  it.each(AGENT_SOURCE)("spell-checks the hand-edited %s", (entry) => {
-    expect(typosExclude.some((excluded) => entry.startsWith(excluded))).toBe(false);
-    expect(typosExclude).not.toContain(".claude/");
+  it("spell-checks the hand-edited skills", () => {
+    expect(typosExclude.some((excluded) => AGENT_SOURCE.startsWith(excluded))).toBe(
+      false,
+    );
   });
 
   it("excludes test fixtures from typos", () => {
@@ -282,7 +286,7 @@ function excludeSpec(): readonly string[] {
   return exclude;
 }
 
-describe("the .claude/skills entry in tsconfig.json", () => {
+describe("the .agents/skills entry in tsconfig.json", () => {
   const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, repoRoot);
   const resolved = new Set(
     parsed.fileNames.map((file) => path.relative(repoRoot, file).replace(/\\/g, "/")),
@@ -292,13 +296,13 @@ describe("the .claude/skills entry in tsconfig.json", () => {
     expect(resolved.has(`${skill}/scripts/survey-prs.mjs`)).toBe(true);
   });
 
-  it("includes .claude/skills and excludes only the fixtures", () => {
+  it("includes .agents/skills and excludes only the fixtures", () => {
     const config: unknown = configFile.config;
     const include =
       typeof config === "object" && config !== null && "include" in config
         ? config.include
         : undefined;
-    expect(include).toContain(".claude/skills");
+    expect(include).toContain(".agents/skills");
     expect(excludeSpec()).toEqual(["tests/fixtures/**"]);
   });
 
@@ -320,7 +324,7 @@ describe("the .claude/skills entry in tsconfig.json", () => {
     it("type-checks a top-level and a nested file under a brand-new skill directory", () => {
       const workspace = mkdtempSync(path.join(tmpdir(), "tsconfig-skills-glob-"));
       workspaces.push(workspace);
-      const skillsRoot = path.join(workspace, ".claude/skills");
+      const skillsRoot = path.join(workspace, ".agents/skills");
       mkdirSync(path.join(skillsRoot, "hypothetical-skill/nested"), {
         recursive: true,
       });
@@ -338,7 +342,7 @@ describe("the .claude/skills entry in tsconfig.json", () => {
           .parseJsonConfigFileContent(
             {
               compilerOptions: { allowJs: true },
-              include: [".claude/skills"],
+              include: [".agents/skills"],
               exclude: excludeSpec(),
             },
             ts.sys,
@@ -347,8 +351,8 @@ describe("the .claude/skills entry in tsconfig.json", () => {
           .fileNames.map((file) => path.relative(workspace, file).replace(/\\/g, "/")),
       );
 
-      expect(found.has(".claude/skills/hypothetical-skill/anything.mjs")).toBe(true);
-      expect(found.has(".claude/skills/hypothetical-skill/nested/deeper.mjs")).toBe(
+      expect(found.has(".agents/skills/hypothetical-skill/anything.mjs")).toBe(true);
+      expect(found.has(".agents/skills/hypothetical-skill/nested/deeper.mjs")).toBe(
         true,
       );
     });

@@ -162,14 +162,14 @@ the prohibition on relaxing it.
 
 ## TypeScript version ceiling
 
-`typescript` is held below the version that `typescript-eslint` and `typedoc` cap their
-peer support at (see `package.json`'s `devDependencies` for the current range). With
+`typescript` is held below the version that `typescript-eslint` caps its peer support at
+(see `package.json`'s `devDependencies` for the current range). With
 `strictPeerDependencies` on, a bump past that ceiling fails the install rather than
 merely warning.
 
 Do not "upgrade typescript to latest." Raising this ceiling is a coordinated
-multi-package upgrade — `typescript-eslint` and `typedoc` both need to raise their own
-peer ranges first — not a routine dependency bump.
+multi-package upgrade — `typescript-eslint` needs to raise its own peer ranges first —
+not a routine dependency bump.
 
 ## Handoff
 

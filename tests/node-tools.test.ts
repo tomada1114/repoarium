@@ -17,7 +17,7 @@ import {
 // exercised directly here rather than only incidentally through the scripts
 // that call it. Real installed dependencies (typescript, prettier, publint)
 // stand in for fixtures instead of mocking node:fs — the conventions in
-// .claude/rules/tests.md prefer a real fake to a mock beyond a one-shot call, and these
+// the writing-tests skill prefer a real fake to a mock beyond a one-shot call, and these
 // three between them cover every bin shape resolveDependencyBin has to read
 // (a string bin, an object bin keyed by an explicit name, and an object bin
 // that falls back to the package's own name).

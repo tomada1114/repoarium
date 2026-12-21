@@ -69,9 +69,10 @@ import { findSingleTarball } from "./lib/tarball.mjs";
  * @type {PackageLimits}
  */
 export const PACKAGE_LIMITS = {
-  maxUnpackedBytes: 1_048_576,
+  maxUnpackedBytes: 2_097_152,
   maxFileCount: 200,
-  maxSingleFileBytes: 131_072,
+  // The page's one script holds Three.js and the video encoder.
+  maxSingleFileBytes: 1_310_720,
 };
 
 /**
@@ -101,6 +102,10 @@ export const ALLOWED_PATHS = [
     // `..` are excluded as directory segments.
     pattern:
       /^dist\/(?:(?!\.\.?(?:\/|$))[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:d\.ts\.map|d\.ts|js\.map|js|json)$/,
+  },
+  {
+    label: "the built page under dist/web/",
+    pattern: /^dist\/web\/(?:index\.html|licenses\.md|assets\/[A-Za-z0-9_-]+\.css)$/,
   },
 ];
 

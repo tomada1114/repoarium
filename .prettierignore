@@ -1,7 +1,7 @@
 # Build output and caches
 dist/
 coverage/
-docs/api/
+test-results/
 node_modules/
 
 # Data under test, not source: a fixture is committed precisely because it is
@@ -12,9 +12,11 @@ tests/fixtures/
 pnpm-lock.yaml
 CHANGELOG.md
 
-# Sub-agent tier files generated outside this repository; reformatting them here
-# would only drift them from their source.
+# Sub-agent tier files generated outside this repository, and the copies
+# `pnpm agents:sync` writes; reformatting either would only drift it.
 .claude/agents/
+.claude/skills/
+.codex/agents/
 
 # Full working copies created by agent sessions; formatted in their own checkout.
 .claude/worktrees/

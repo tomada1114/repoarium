@@ -13,11 +13,10 @@ coverage/
 # for inspection. `pnpm clean` removes them all.
 .package/
 .smoke/
-.attw/
 
-# Generated API documentation. Anything else under docs/ is hand-written and
-# tracked.
-docs/api/
+# Browser test output
+test-results/
+playwright-report/
 
 # Tool caches
 .eslintcache

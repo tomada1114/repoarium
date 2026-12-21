@@ -1,107 +1,16 @@
-import { readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
-
 import js from "@eslint/js";
 import vitest from "@vitest/eslint-plugin";
 import { defineConfig, globalIgnores } from "eslint/config";
 import eslintConfigPrettier from "eslint-config-prettier";
 import tseslint from "typescript-eslint";
 
-/**
- * The `export *` ban, shared by the whole `src/` tree and by the extra
- * index-only rules below.
- *
- * @remarks
- * `no-restricted-syntax` options replace rather than merge across config
- * objects, so the narrower `src/index.ts` block has to restate this entry or
- * it would silently switch `export *` back on for the one file where it does
- * the most damage.
- */
 const NO_EXPORT_STAR = {
   selector: "ExportAllDeclaration",
-  message:
-    "`export *` publishes symbols implicitly. Re-export each public symbol by name from src/index.ts.",
+  message: "`export *` hides what a module offers. Export each symbol by name.",
 };
 
-/** What `src/internal/**` is, in the words of the rule that made it private. */
-const INTERNAL_IS_PRIVATE =
-  'src/internal/ is private: see "Architecture" in AGENTS.md. Tests reach it through the public surface in src/index.ts (see .claude/rules/tests.md), and repository automation must not depend on package internals at all.';
-
-/**
- * Read one property off a value of unknown shape.
- *
- * @param {unknown} value - Candidate object.
- * @param {string} key - Property to read.
- * @returns {unknown} The property value, or undefined when absent.
- */
-function readKey(value, key) {
-  if (typeof value !== "object" || value === null || !(key in value)) {
-    return undefined;
-  }
-  return /** @type {Record<string, unknown>} */ (value)[key];
-}
-
-/**
- * The `universal-library` profile forbids Node built-ins in `src/` by emptying
- * `compilerOptions.types` in the build config. Reading that back here keeps the
- * profile encoded in exactly one place instead of duplicating a profile flag
- * that could drift out of sync with what actually compiles.
- *
- * @returns {boolean} True when `src/` must stay runtime-agnostic.
- */
-function isUniversalProfile() {
-  const raw = readFileSync(new URL("tsconfig.build.json", import.meta.url), "utf8");
-  // The build config is JSONC; strip full-line comments before parsing.
-  /** @type {unknown} */
-  const parsed = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, ""));
-  const types = readKey(readKey(parsed, "compilerOptions"), "types");
-  return Array.isArray(types) && types.length === 0;
-}
-
-/** @type {import("eslint").Linter.Config[]} */
-const universalSourceRestrictions = isUniversalProfile()
-  ? [
-      {
-        name: "universal-profile/no-node-builtins",
-        files: ["src/**/*.ts"],
-        rules: {
-          "no-restricted-imports": [
-            "error",
-            {
-              patterns: [
-                {
-                  group: [
-                    "node:*",
-                    ...builtinModules.filter((name) => !name.startsWith("node:")),
-                  ],
-                  message:
-                    "The universal-library profile must run outside Node. Keep Node-only code in a separate package.",
-                },
-              ],
-            },
-          ],
-          "no-restricted-globals": [
-            "error",
-            ...[
-              "process",
-              "Buffer",
-              "global",
-              "__dirname",
-              "__filename",
-              "require",
-              "module",
-              "exports",
-              "setImmediate",
-              "clearImmediate",
-            ].map((name) => ({
-              name,
-              message: "The universal-library profile cannot depend on Node globals.",
-            })),
-          ],
-        },
-      },
-    ]
-  : [];
+const DETERMINISM_MESSAGE =
+  "web/src/core/ must replay identically: take time and randomness as arguments.";
 
 export default defineConfig([
   // Only generated trees are ignored; everything hand-written is linted,
@@ -113,7 +22,8 @@ export default defineConfig([
   globalIgnores([
     "dist/",
     "coverage/",
-    "docs/api/",
+    "test-results/",
+    ".claude/skills/",
     ".claude/worktrees/",
     "tests/fixtures/",
   ]),
@@ -157,12 +67,9 @@ export default defineConfig([
     },
   },
   {
-    name: "public-api/explicit-surface",
-    files: ["src/**/*.ts"],
+    name: "source/explicit-exports",
+    files: ["src/**/*.ts", "web/src/**/*.ts"],
     rules: {
-      // The published contract is named exports from src/index.ts. A default
-      // export has no stable name for consumers to import, or for a reviewer
-      // to read a diff of.
       "no-restricted-exports": [
         "error",
         {
@@ -189,39 +96,45 @@ export default defineConfig([
     },
   },
   {
-    name: "public-api/internal-stays-private",
-    files: ["src/index.ts"],
+    name: "core/deterministic",
+    files: ["web/src/core/**/*.ts"],
     rules: {
-      // src/index.ts is the whole published contract, so a re-export here is
-      // the one edit that can publish a private symbol by accident. The
-      // directory name is not the boundary — this line is.
-      //
-      // Anchored on the path segment, not on the bare word: an unanchored
-      // /internal/ also matches a specifier that merely starts with those
-      // letters, so a legitimate `./internal-format.js` re-export would be
-      // rejected for a private directory it is not in. src/index.ts sits
-      // beside the directory, so `./internal/` is the only spelling that can
-      // reach it.
-      "no-restricted-syntax": [
+      // The same records must give the same video, so time and randomness are
+      // arguments here. The view passes them in.
+      "no-restricted-globals": [
         "error",
-        NO_EXPORT_STAR,
+        ...[
+          "Date",
+          "performance",
+          "crypto",
+          "setTimeout",
+          "setInterval",
+          "queueMicrotask",
+          "Intl",
+          "globalThis",
+        ].map((name) => ({ name, message: DETERMINISM_MESSAGE })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "Math", property: "random", message: DETERMINISM_MESSAGE },
+      ],
+      "no-restricted-imports": [
+        "error",
         {
-          selector: "ExportNamedDeclaration[source.value=/^\\.\\/internal\\//]",
-          message:
-            "exporting an internal symbol publishes it — move it to a public module first",
-        },
-        {
-          selector: "ExportAllDeclaration[source.value=/^\\.\\/internal\\//]",
-          message:
-            "exporting an internal symbol publishes it — move it to a public module first",
+          patterns: [
+            {
+              group: ["three", "three/**", "mediabunny", "node:*", "../view/**"],
+              message:
+                "web/src/core/ is pure data and arithmetic. Draw in web/src/view/.",
+            },
+          ],
         },
       ],
     },
   },
-  ...universalSourceRestrictions,
   {
     name: "automation/node-scripts",
-    files: ["scripts/**/*.mjs", ".claude/skills/**/*.mjs"],
+    files: ["scripts/**/*.mjs", ".agents/skills/**/*.mjs"],
     rules: {
       // These files are the CLI surface of repository automation.
       "no-console": "off",
@@ -239,13 +152,13 @@ export default defineConfig([
     files: ["src/cli.ts", "src/cli/**/*.ts"],
     rules: {
       // Terminal output is the product of a command. Keep this exception at
-      // the command boundary so library modules still cannot print as a side
+      // the command boundary so other modules still cannot print as a side
       // effect of an import.
       "no-console": "off",
     },
   },
   {
-    // .claude/rules/tests.md states these rules in prose; this is what enforces the
+    // The writing-tests skill states these rules in prose; this is what enforces the
     // ones a linter can see. The recommended set is taken as published and the
     // escalations below are the entries this repository will not run on
     // "warn", starting with the two that quietly shrink the suite.
@@ -260,9 +173,8 @@ export default defineConfig([
       "vitest/no-disabled-tests": "error",
 
       // An assertion outside a test reports nothing when it fails, and a test
-      // with no assertion passes whatever the code does. `expectTypeOf` is
-      // listed because tests/types.test.ts asserts entirely at compile time —
-      // those tests have no runtime `expect` and are not meant to.
+      // with no assertion passes whatever the code does. `expectTypeOf`
+      // asserts at compile time and has no runtime `expect`.
       "vitest/no-standalone-expect": "error",
       "vitest/expect-expect": [
         "error",
@@ -293,31 +205,6 @@ export default defineConfig([
     rules: {
       // Tests deliberately construct invalid input to prove it is rejected.
       "@typescript-eslint/no-confusing-void-expression": "off",
-    },
-  },
-  {
-    name: "boundaries/internal-is-not-importable",
-    files: ["tests/**/*.ts", "scripts/**/*.mjs"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              // Both trees: `src/internal` is the module, `dist/internal` is
-              // the same module after a build, and neither is importable from
-              // outside `src/**`.
-              group: [
-                "**/src/internal",
-                "**/src/internal/**",
-                "**/dist/internal",
-                "**/dist/internal/**",
-              ],
-              message: INTERNAL_IS_PRIVATE,
-            },
-          ],
-        },
-      ],
     },
   },
   // Must stay last: turns off stylistic rules that would fight Prettier.

@@ -15,8 +15,8 @@ description: >
 `lefthook.yml`, or a tool config (`eslint.config.mjs`, `tsconfig*.json`,
 `vitest.config.ts`, `.prettierrc.json`). **Does not own:** adding a dependency the
 config then configures (`managing-dependencies`); a coverage floor's value or which
-project a test joins (`.claude/rules/tests.md`); a `.mjs` under `scripts/` that a gate
-invokes (`writing-repo-scripts`); `.github/labels.yml` (`triaging-issues`).
+project a test joins (`writing-tests`); a `.mjs` under `scripts/` that a gate invokes
+(`writing-repo-scripts`); `.github/labels.yml` (`triaging-issues`).
 
 ## The one rule every gate change shares
 

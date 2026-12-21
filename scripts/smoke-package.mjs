@@ -379,7 +379,7 @@ for (const subpath of ${JSON.stringify(subpaths)}) {
       subject: subpaths.map((subpath) => packageName + subpath).join(", "),
       expected: "every public subpath imports and exposes at least one named export",
       actual: `exit ${String(result.status)}\n${excerpt(result.stderr || result.stdout)}`,
-      next: "Check `exports` in package.json and the re-exports in src/index.ts.",
+      next: "Check `exports` in package.json and the files it points at.",
     });
   }
   process.stdout.write(result.stdout);
@@ -860,15 +860,16 @@ export function main(argv) {
       ),
     );
 
-    checkRuntimeImports(
-      consumer,
-      packageName,
-      publicSubpaths(installedManifest),
-      readKey(installedManifest, "exports") !== undefined,
-    );
+    const subpaths = publicSubpaths(installedManifest);
+    // A command-only package exposes nothing but ./package.json.
+    const hasLibrary =
+      readKey(installedManifest, "exports") !== undefined && subpaths.length > 0;
+    checkRuntimeImports(consumer, packageName, subpaths, hasLibrary);
     checkBinCommands(consumer, packageName, installedManifest);
-    checkRequireInterop(consumer, packageName);
-    checkTypeScriptConsumers(consumer, packageName);
+    if (hasLibrary) {
+      checkRequireInterop(consumer, packageName);
+      checkTypeScriptConsumers(consumer, packageName);
+    }
     checkDeepImportBlocked(
       consumer,
       packageName,

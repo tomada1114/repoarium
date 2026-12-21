@@ -45,6 +45,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check the generated agent copies
+        run: pnpm run agents:check
+
       - name: Check formatting
         run: pnpm run format:check
 
@@ -56,9 +59,6 @@ jobs:
 
       - name: Build
         run: pnpm run build
-
-      - name: Build the documentation
-        run: pnpm run docs:build
 
   test:
     name: Test (${{ matrix.os }})
@@ -114,8 +114,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Builds and packs once, then runs publint, Are the Types Wrong?, and the
-      # install/runtime/type/deep-import smoke checks against that exact file.
+      # Builds and packs once, then runs publint and the
+      # install/command/deep-import smoke checks against that exact file.
       - name: Verify the publishable package
         run: pnpm run package:check
 

@@ -4,36 +4,31 @@
 
 Every repository you work in, as an island growing in one cyberspace.
 
-## Install
+> **Status: a prototype of the look.** It shows made-up repositories and reads nothing
+> on your computer. Nothing is published to npm yet.
+
+## Try it
 
 ```sh
-pnpm add repoarium
+pnpm install
+pnpm build
+node dist/cli.js
 ```
 
-Requires Node.js 22 or newer. The package ships ESM only. CommonJS consumers need a
-Node.js version with unflagged `require(esm)` support (20.19+, 22.12+, or 24+).
+Requires Node.js 22 or newer to run; development uses Node.js 24. It opens
+`http://127.0.0.1:<port>` in your browser.
 
-## Quick start
+- **Watch it grow** — 20 seconds from nothing to three islands.
+- **Live** — three islands where work comes and goes. Click an island to move closer,
+  Escape to move back, arrow keys to turn.
+- **Save video / Save image** — a square MP4 or PNG, encoded in the page. Use a recent
+  Chrome.
 
-```ts
-import { normalizeIdentifier } from "repoarium";
+## What it will never do
 
-console.log(normalizeIdentifier("Hello World"));
-// => "hello-world"
-```
-
-All public symbols are named exports from the package root. Deep imports are private and
-blocked by the package export map.
-
-## API
-
-- `normalizeIdentifier(input, options?)` creates a URL- and filename-safe ASCII
-  identifier using `-`, `_`, `.`, or `~` as its separator.
-- `withTimeout(operation, options)` runs an abortable operation with a deadline.
-- `InvalidInputError` and `TimeoutError` expose stable error codes.
-
-See the generated TypeDoc documentation from `pnpm docs:build` for the full API
-reference.
+It never writes to a repository or an agent's settings, never calls a language model,
+and never connects to anything but `127.0.0.1`.
+[The requirements](docs/product/requirements.md) say what it will read, field by field.
 
 ## Development
 
