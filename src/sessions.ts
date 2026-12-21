@@ -38,6 +38,19 @@ async function listJsonl(root: string): Promise<string[]> {
   }
 }
 
+/** The file as it is now, or `undefined` when it is gone. */
+export async function sizeOf({
+  agent,
+  file,
+}: Pick<SessionFile, "agent" | "file">): Promise<SessionFile | undefined> {
+  try {
+    const { size, mtimeMs } = await stat(file);
+    return { agent, file, size, changed: mtimeMs / 1000 };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Every session file of both agents. A missing folder is an agent not in use. */
 export async function listSessionFiles(
   claudeHome: string,
@@ -51,14 +64,9 @@ export async function listSessionFiles(
   const found = await Promise.all(
     roots.map(async ([agent, root]) =>
       Promise.all(
-        (await listJsonl(root)).map(async (file): Promise<SessionFile[]> => {
-          try {
-            const { size, mtimeMs } = await stat(file);
-            return [{ agent, file, size, changed: mtimeMs / 1000 }];
-          } catch {
-            return [];
-          }
-        }),
+        (await listJsonl(root)).map(
+          async (file) => (await sizeOf({ agent, file })) ?? [],
+        ),
       ),
     ),
   );

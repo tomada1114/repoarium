@@ -1,13 +1,26 @@
+import type { Snapshot, Update } from "../../src/report.js";
 import { growthScript, LIVE_LOOP, liveScript, trialScript } from "./core/demo.js";
 import { createRandom, lerp, smooth } from "./core/maths.js";
-import { cameraState, type CameraState, type Script } from "./core/world.js";
+import { closeUpAt, isStill, Present } from "./core/present.js";
+import {
+  cameraState,
+  navigatorState,
+  type CameraState,
+  type Script,
+} from "./core/world.js";
 import { Stage } from "./view/stage.js";
 import { drawTitle } from "./view/title.js";
 import { encodeImage, encodeVideo } from "./view/video.js";
 
-type Mode = "growth" | "live" | "trial";
+/** `now` is this computer; the others are made up. */
+type Mode = "now" | "growth" | "live" | "trial";
 
 const NAMES_SHOWN_FOR = 10;
+/** Seconds the picture stays behind, so that a report arrives before its moment. */
+const DELAY = 3;
+const FRAME = 1 / 30;
+/** Milliseconds between two looks at whether a still world moves again. */
+const STILL_PAUSE = 250;
 const TURN_SECONDS = 0.7;
 const ISLAND_HALF = 8;
 const CLOSE_HALF = 4.6;
@@ -52,6 +65,11 @@ class Page {
   private movedAt = -Infinity;
   private namesUntil = 0;
   private labels: HTMLSpanElement[] = [];
+  private present: Present | undefined;
+  private epoch = 0;
+  private closeUp: number | undefined;
+  private touchedAt = -Infinity;
+  private isDirty = true;
   private trial: { readonly starts: readonly number[]; readonly noticed: number[] };
 
   constructor(mode: Mode) {
@@ -65,6 +83,8 @@ class Page {
 
   private scriptFor(mode: Mode): Script {
     switch (mode) {
+      case "now":
+        return this.present?.script() ?? EMPTY;
       case "growth":
         return growthScript();
       case "live":
@@ -92,7 +112,7 @@ class Page {
       return label;
     });
     names.replaceChildren(...this.labels);
-    this.showNames();
+    this.touch();
     status.textContent =
       mode === "trial"
         ? "Leave this window at the edge of your view and do something else. " +
@@ -100,11 +120,54 @@ class Page {
         : "";
   }
 
-  showNames(): void {
+  /** Somebody is looking: names appear, and the camera is theirs for a while. */
+  touch(): void {
     this.namesUntil = now() + NAMES_SHOWN_FOR;
+    this.touchedAt = now();
+    this.isDirty = true;
+  }
+
+  /** The world of this computer, as the command first saw it. */
+  open(snapshot: Snapshot): void {
+    this.present = new Present(snapshot);
+    this.epoch = snapshot.at;
+    this.enter("now");
+  }
+
+  update(update: Update): void {
+    if (this.present === undefined || this.mode !== "now") return;
+    const count = this.script.islands.length;
+    this.present.apply(update, this.time());
+    this.script = this.present.script();
+    this.stage.setScript(this.script);
+    for (const { name } of this.script.islands.slice(count)) this.addLabel(name);
+    this.isDirty = true;
+  }
+
+  private addLabel(name: string): void {
+    const label = document.createElement("span");
+    label.textContent = name;
+    this.labels.push(label);
+    names.append(label);
+  }
+
+  isReal(): boolean {
+    return this.mode === "now";
+  }
+
+  /** Whether the next picture would be the same as the one on screen. */
+  isStill(): boolean {
+    return (
+      this.mode === "now" &&
+      !this.isDirty &&
+      now() > this.namesUntil + 1 &&
+      now() > this.movedAt + 2 &&
+      isStill(this.script, this.time())
+    );
   }
 
   private time(): number {
+    if (this.mode === "now") return Date.now() / 1000 - this.epoch - DELAY;
     if (frozenAt !== undefined) return frozenAt;
     const elapsed = now() - this.startedAt;
     if (this.mode === "live") return elapsed % LIVE_LOOP;
@@ -149,6 +212,18 @@ class Page {
     this.movedAt = now();
   }
 
+  /** Moves in for a commit, and out again, unless somebody is using the camera. */
+  private direct(t: number): void {
+    if (this.mode !== "now" || calm) return;
+    const isFree = now() > this.touchedAt + 30;
+    const wanted = isFree ? closeUpAt(this.script, t) : undefined;
+    if (wanted === this.closeUp) return;
+    const mine = this.view.island === this.closeUp;
+    this.closeUp = wanted;
+    if (wanted !== undefined) this.look({ ...this.view, island: wanted, close: false });
+    else if (mine) this.look({ ...this.view, island: undefined });
+  }
+
   turn(quarter: number): void {
     this.look({ ...this.view, turns: this.view.turns + quarter });
   }
@@ -166,7 +241,7 @@ class Page {
       this.notice();
       return;
     }
-    this.showNames();
+    this.closeUp = undefined;
     const island = this.stage.islandAt(x, y);
     if (island === undefined) this.back();
     else this.look({ ...this.view, island, close: this.view.island === island });
@@ -193,6 +268,7 @@ class Page {
   }
 
   resize(): void {
+    this.isDirty = true;
     this.stage.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2));
     overlay.width = innerWidth * Math.min(devicePixelRatio, 2);
     overlay.height = innerHeight * Math.min(devicePixelRatio, 2);
@@ -200,6 +276,8 @@ class Page {
 
   frame(): void {
     const t = this.time();
+    this.isDirty = false;
+    this.direct(t);
     this.stage.render(t, this.camera(t));
     if (overlayContext !== null) {
       drawTitle(
@@ -216,11 +294,29 @@ class Page {
         ? String(Math.min(1, t / 0.5, (LIVE_LOOP - t) / 0.5))
         : "1";
     this.placeNames();
+    this.sayWhoWorks(t);
     document.body.dataset["ready"] = "true";
   }
 
+  /** The one line of text in the world. */
+  private sayWhoWorks(t: number): void {
+    if (this.mode !== "now") return;
+    status.dataset["visible"] = String(now() < this.namesUntil);
+    if (this.script.islands.length === 0) return;
+    const busy = new Set<string>();
+    for (const navigator of this.script.navigators) {
+      const island = this.script.islands[navigator.island];
+      if (island === undefined) continue;
+      const state = navigatorState(island, navigator, t);
+      if (state !== undefined && state.condition !== "resting") busy.add(island.name);
+    }
+    const line = busy.size === 0 ? "All quiet" : `Working on ${[...busy].join(", ")}`;
+    if (status.textContent !== line) status.textContent = line;
+  }
+
   private placeNames(): void {
-    const visible = this.mode === "live" && now() < this.namesUntil;
+    const visible =
+      (this.mode === "live" || this.mode === "now") && now() < this.namesUntil;
     names.dataset["visible"] = String(visible);
     for (const [index, label] of this.labels.entries()) {
       const island = this.script.islands[index];
@@ -230,6 +326,17 @@ class Page {
     }
   }
 }
+
+const EMPTY: Script = {
+  duration: Infinity,
+  islands: [],
+  births: [],
+  commits: [],
+  overcharges: [],
+  navigators: [],
+  camera: [{ at: 0, x: 0, y: 1.6, z: 0, half: 16, turn: 45 }],
+  finale: Infinity,
+};
 
 /** Ten moments that nobody can guess. */
 function trialStarts(): number[] {
@@ -275,7 +382,44 @@ async function exportWith(
 function initialMode(): Mode {
   const asked = query.get("mode");
   if (asked === "growth" || asked === "live" || asked === "trial") return asked;
-  return calm ? "live" : "growth";
+  return "now";
+}
+
+/** Reads one JSON document a line until the command stops. */
+async function follow(token: string): Promise<void> {
+  const response = await fetch("/world", {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok || response.body === null) throw new Error("No world here.");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  let isOpen = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const lines = (text + value).split("\n");
+    text = lines.pop() ?? "";
+    for (const line of lines) {
+      if (isOpen) page.update(JSON.parse(line) as Update);
+      else page.open(JSON.parse(line) as Snapshot);
+      isOpen = true;
+    }
+  }
+}
+
+async function showThisComputer(): Promise<void> {
+  const token = location.hash.slice(1);
+  if (token === "") {
+    status.textContent = "Open the address that repoarium printed in the terminal.";
+    return;
+  }
+  try {
+    await follow(token);
+  } catch {
+    // Said below: either way there is nothing more to come.
+  }
+  document.body.dataset["over"] = "true";
+  status.textContent = "repoarium has stopped. Run it again and open the new address.";
 }
 
 const page = new Page(initialMode());
@@ -284,10 +428,14 @@ page.resize();
 addEventListener("resize", () => {
   page.resize();
 });
+world.addEventListener("pointermove", () => {
+  page.touch();
+});
 world.addEventListener("click", (event) => {
   page.click(event.clientX, event.clientY);
 });
 addEventListener("keydown", (event) => {
+  page.touch();
   if (event.key === "Escape") page.back();
   if (event.key === "ArrowLeft") page.turn(-1);
   if (event.key === "ArrowRight") page.turn(1);
@@ -323,8 +471,18 @@ onClick("image", (button) => {
   });
 });
 
+let drawnAt = -Infinity;
 const loop = (): void => {
-  page.frame();
-  if (frozenAt === undefined) requestAnimationFrame(loop);
+  if (page.isStill()) {
+    setTimeout(loop, STILL_PAUSE);
+    return;
+  }
+  // A demo is judged and recorded at full speed; the real world runs all day.
+  if (!page.isReal() || now() - drawnAt > FRAME * 0.9) {
+    drawnAt = now();
+    page.frame();
+  }
+  if (frozenAt === undefined || page.isReal()) requestAnimationFrame(loop);
 };
 loop();
+if (page.isReal()) void showThisComputer();

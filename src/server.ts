@@ -1,6 +1,9 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
+
+import type { Feed } from "./feed.js";
 
 /** The only address the server ever listens on. */
 export const LOOPBACK = "127.0.0.1";
@@ -73,21 +76,44 @@ function loadAssets(webRoot: string): ReadonlyMap<string, Asset> {
   return assets;
 }
 
+function isSame(given: string, expected: string): boolean {
+  const [a, b] = [Buffer.from(given), Buffer.from(expected)];
+  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
+}
+
+/** One JSON document a line, for as long as the page stays open. */
+function stream(response: ServerResponse, feed: Pick<Feed, "subscribe">): void {
+  response.writeHead(200, {
+    "content-type": "application/x-ndjson",
+    "cross-origin-resource-policy": "same-origin",
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+  });
+  const leave = feed.subscribe((message) => {
+    response.write(`${JSON.stringify(message)}\n`);
+  });
+  response.once("close", leave);
+}
+
 export interface RunningServer {
+  /** Holds the token after `#`, which a browser keeps to itself. */
   readonly url: string;
   readonly server: Server;
 }
 
 /**
- * Serves the page on the loopback address.
+ * Serves the page on the loopback address, and the world to whoever has the token.
  *
  * @param webRoot - Folder holding the built page.
  * @param port - Port to use; `0` picks a free one.
+ * @param feed - What the page shows.
  */
 export async function startServer(
   webRoot: string,
   port: number,
+  feed: Pick<Feed, "subscribe">,
 ): Promise<RunningServer> {
+  const token = randomBytes(24).toString("base64url");
   const assets = loadAssets(webRoot);
   let origin = "";
 
@@ -108,7 +134,15 @@ export async function startServer(
       reject(405);
       return;
     }
-    const asset = assets.get((request.url ?? "/").split("?", 1)[0] ?? "/");
+    const target = (request.url ?? "/").split("?", 1)[0] ?? "/";
+    if (target === "/world") {
+      // Other programs and people on this computer can reach the port as well.
+      if (!isSame(request.headers.authorization ?? "", `Bearer ${token}`)) reject(401);
+      else if (request.method === "HEAD") reject(405);
+      else stream(response, feed);
+      return;
+    }
+    const asset = assets.get(target);
     if (asset === undefined) {
       reject(404);
       return;
@@ -135,5 +169,5 @@ export async function startServer(
   const address = server.address();
   const actual = typeof address === "object" && address !== null ? address.port : port;
   origin = `http://${LOOPBACK}:${String(actual)}`;
-  return { url: `${origin}/`, server };
+  return { url: `${origin}/#${token}`, server };
 }

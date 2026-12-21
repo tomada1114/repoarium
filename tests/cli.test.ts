@@ -14,12 +14,18 @@ describe("parseCommand", () => {
   });
 
   it("serves on a free port and opens the browser by default", () => {
-    expect(parseCommand([])).toEqual({ kind: "serve", port: 0, open: true });
+    expect(parseCommand([])).toEqual({
+      kind: "serve",
+      folders: [],
+      port: 0,
+      open: true,
+    });
   });
 
   it("takes a port and leaves the browser alone when asked", () => {
-    expect(parseCommand(["--port", "4000", "--no-open"])).toEqual({
+    expect(parseCommand(["a", "--port", "4000", "--no-open", "b"])).toEqual({
       kind: "serve",
+      folders: ["a", "b"],
       port: 4000,
       open: false,
     });
@@ -36,7 +42,6 @@ describe("parseCommand", () => {
     { argv: ["inspect", "--port", "1"] },
     { argv: ["inspect", "--no-open"] },
     { argv: ["--unknown"] },
-    { argv: ["unexpected"] },
     { argv: ["--help=false"] },
     { argv: ["--port"] },
     { argv: ["--port", ""] },
@@ -100,12 +105,17 @@ describe("run", () => {
   });
 
   const snapshot = { at: 1, islands: [], navigators: [] };
+  const world = {
+    snapshot: () => snapshot,
+    look: vi.fn(() => Promise.resolve(undefined)),
+  };
   const host = () => ({
     webRoot,
     out: vi.fn(),
     err: vi.fn(),
     open: vi.fn(),
-    inspect: vi.fn(() => Promise.resolve(snapshot)),
+    look: vi.fn(() => Promise.resolve(world)),
+    clock: () => 1,
   });
 
   it("prints help to standard output", async () => {
@@ -124,7 +134,9 @@ describe("run", () => {
   it("prints the snapshot as JSON and starts nothing", async () => {
     const around = host();
     expect(await run(["inspect", "folder"], around)).toEqual({ exitCode: 0 });
-    expect(around.inspect).toHaveBeenCalledWith(["folder"]);
+    expect(around.look).toHaveBeenCalledWith(["folder"]);
+    // What the page is sent a moment later belongs to the output as well.
+    expect(world.look).toHaveBeenCalledWith(1);
     expect(JSON.parse(String(around.out.mock.calls[0]?.[0]))).toEqual(snapshot);
     expect(around.open).not.toHaveBeenCalled();
   });
@@ -134,7 +146,7 @@ describe("run", () => {
     ["anything else", new Error("/private/path")],
   ])("exits with 1 on %s without repeating what was read", async (_label, error) => {
     const around = host();
-    around.inspect.mockRejectedValue(error);
+    around.look.mockRejectedValue(error);
     expect(await run(["inspect"], around)).toEqual({ exitCode: 1 });
     expect(around.out).not.toHaveBeenCalled();
     expect(around.err).toHaveBeenCalledOnce();

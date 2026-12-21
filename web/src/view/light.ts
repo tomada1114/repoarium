@@ -21,7 +21,7 @@ export class Beams {
   private readonly matrix = new Matrix4();
   private readonly tint = new Color();
   private count = 0;
-  private readonly capacity = 64;
+  private readonly capacity = 400;
 
   constructor() {
     const geometry = new CylinderGeometry(0.5, 0.5, 1, 12, 1, true);

@@ -8,21 +8,21 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { Feed, type Source } from "./feed.js";
 import { FolderError } from "./locate.js";
+import { World } from "./observe.js";
 import { startServer, type RunningServer } from "./server.js";
-import { takeSnapshot, type Snapshot } from "./snapshot.js";
 
-export const USAGE = `Usage: repoarium [options]
+export const USAGE = `Usage: repoarium [folder...] [options]
        repoarium inspect [folder...]
 
-Opens a cyberspace in your browser. This version shows made-up repositories only:
-the page reads nothing on your computer.
+Opens a cyberspace in your browser in which every repository you work in with
+Claude Code or Codex is an island. It reads Git and the session files of both;
+it writes nothing and sends nothing. The repositories inside each folder given
+are added.
 
 Commands:
-  inspect          Print, as JSON, exactly what the page would receive about the
-                   repositories you work in. Reads Git and the session files of
-                   Claude Code and Codex; writes nothing and sends nothing. The
-                   repositories inside each folder given are added.
+  inspect          Print, as JSON, everything the page receives.
 
 Options:
   --port <number>  Port on 127.0.0.1 (default: any free port).
@@ -34,7 +34,12 @@ export type Command =
   | { readonly kind: "help" }
   | { readonly kind: "invalid"; readonly reason: string }
   | { readonly kind: "inspect"; readonly folders: readonly string[] }
-  | { readonly kind: "serve"; readonly port: number; readonly open: boolean };
+  | {
+      readonly kind: "serve";
+      readonly folders: readonly string[];
+      readonly port: number;
+      readonly open: boolean;
+    };
 
 /** Turns arguments into what to do, without doing it. */
 export function parseCommand(argv: readonly string[]): Command {
@@ -50,19 +55,22 @@ export function parseCommand(argv: readonly string[]): Command {
       allowPositionals: true,
     });
     if (values.help === true) return { kind: "help" };
-    const [command, ...folders] = positionals;
-    if (command === "inspect") {
+    if (positionals[0] === "inspect") {
       if (values.port !== undefined || values["no-open"] !== undefined) {
         return { kind: "invalid", reason: "inspect takes folders only." };
       }
-      return { kind: "inspect", folders };
+      return { kind: "inspect", folders: positionals.slice(1) };
     }
-    if (command !== undefined) return { kind: "invalid", reason: "Unknown command." };
     const port = Number(values.port ?? "0");
     if (!/^\d+$/.test(values.port ?? "0") || port > 65_535) {
       return { kind: "invalid", reason: "--port must be a whole number up to 65535." };
     }
-    return { kind: "serve", port, open: values["no-open"] !== true };
+    return {
+      kind: "serve",
+      folders: positionals,
+      port,
+      open: values["no-open"] !== true,
+    };
   } catch {
     return { kind: "invalid", reason: "Unknown or incomplete option." };
   }
@@ -98,7 +106,9 @@ export interface Host {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
   readonly open: (url: string) => void;
-  readonly inspect: (folders: readonly string[]) => Promise<Snapshot>;
+  readonly look: (folders: readonly string[]) => Promise<Source>;
+  /** Seconds since 1970. */
+  readonly clock: () => number;
 }
 
 /** Where each agent keeps its files, which both let the user move. */
@@ -130,20 +140,23 @@ export async function run(argv: readonly string[], host: Host): Promise<Outcome>
     host.err(`${command.reason} Run repoarium --help for usage.\n`);
     return { exitCode: 2 };
   }
+  let world: Source;
+  try {
+    world = await host.look(command.folders);
+    if (command.kind === "inspect") await world.look(host.clock());
+  } catch (error) {
+    // Any other error may carry a path or a piece of a record in its message.
+    const known = error instanceof FolderError;
+    host.err(`${known ? error.message : "Could not read this computer."}\n`);
+    return { exitCode: 1 };
+  }
   if (command.kind === "inspect") {
-    try {
-      const snapshot = await host.inspect(command.folders);
-      host.out(`${JSON.stringify(snapshot, null, 2)}\n`);
-      return { exitCode: 0 };
-    } catch (error) {
-      // Any other error may carry a path or a piece of a record in its message.
-      const known = error instanceof FolderError;
-      host.err(`${known ? error.message : "Could not read this computer."}\n`);
-      return { exitCode: 1 };
-    }
+    host.out(`${JSON.stringify(world.snapshot(), null, 2)}\n`);
+    return { exitCode: 0 };
   }
   try {
-    const running = await startServer(host.webRoot, command.port);
+    const feed = new Feed(world, host.clock);
+    const running = await startServer(host.webRoot, command.port, feed);
     host.out(`repoarium  ${running.url}  (Ctrl+C to stop)\n`);
     if (command.open) host.open(running.url);
     return { exitCode: 0, running };
@@ -158,6 +171,7 @@ if (
   entry !== undefined &&
   canonicalize(entry) === canonicalize(fileURLToPath(import.meta.url))
 ) {
+  const clock = (): number => Math.floor(Date.now() / 1000);
   const { exitCode } = await run(process.argv.slice(2), {
     webRoot: fileURLToPath(new URL("web", import.meta.url)),
     out: (text) => process.stdout.write(text),
@@ -165,12 +179,13 @@ if (
     open: (url) => {
       launch(...openerFor(process.platform, url));
     },
-    inspect: (folders) =>
-      takeSnapshot({
+    look: (folders) =>
+      World.open({
         ...agentHomes(process.env, homedir()),
         folders,
-        now: Math.floor(Date.now() / 1000),
+        now: clock(),
       }),
+    clock,
   });
   process.exitCode = exitCode;
 }

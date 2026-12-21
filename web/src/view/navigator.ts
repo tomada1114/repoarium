@@ -144,7 +144,7 @@ function drawCrest(
   }
 }
 
-function mixDim(colour: number, amount: number): number {
+export function mixDim(colour: number, amount: number): number {
   const channel = (shift: number): number =>
     Math.round(((colour >> shift) & 0xff) * amount) << shift;
   return channel(16) | channel(8) | channel(0);

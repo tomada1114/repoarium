@@ -1,5 +1,4 @@
 import type { Island, Slot } from "../core/island.js";
-import { KIND_COLOURS } from "../core/island.js";
 import { hash } from "../core/maths.js";
 import type { SlotState } from "../core/world.js";
 import type { Block } from "./blocks.js";
@@ -32,12 +31,12 @@ export function drawStructure(
   slot: Slot,
   state: SlotState,
   lit: number,
+  colour: number,
 ): void {
   if (state.reveal <= 0) return;
   const x = island.x + slot.x;
   const z = island.z + slot.z;
   const y = island.y + slot.top;
-  const colour = KIND_COLOURS[island.kind];
 
   if (state.dense > 0) {
     drawDense(brushes, x, y, z, slot.seed, colour, state);
@@ -92,6 +91,18 @@ function draw(
       return;
     case "foundry":
       drawFurnace(brushes, slot, x, y, z, height, reveal, style);
+      return;
+    case "crystal-garden":
+      drawCrystals(brushes, slot, x, y, z, height, reveal, style);
+      return;
+    case "orbital-port":
+      drawPad(brushes, slot, x, y, z, height, reveal, style);
+      return;
+    case "archive":
+      drawPages(brushes, slot, x, y, z, height, reveal, style);
+      return;
+    case "grid":
+      drawPlinth(brushes, slot, x, y, z, height, reveal, style);
       return;
   }
 }
@@ -277,6 +288,181 @@ function drawFurnace(
       reveal: partReveal(reveal, 0.4, 1),
     });
   }
+}
+
+/** A sharp crystal with smaller ones leaning away from it. */
+function drawCrystals(
+  brushes: Brushes,
+  slot: Slot,
+  x: number,
+  y: number,
+  z: number,
+  height: number,
+  reveal: number,
+  style: Style,
+): void {
+  const seed = slot.seed;
+  const tall = (1.1 + stature(slot) * 2.1) * height;
+  brushes.gem({
+    ...style,
+    x,
+    y: y - tall * 0.22,
+    z,
+    width: 0.62,
+    depth: 0.62,
+    height: tall * 1.22,
+    reveal: partReveal(reveal, 0, 0.7),
+  });
+  const shards = 3 + Math.floor(hash(seed, 1) * 3);
+  for (let index = 0; index < shards; index += 1) {
+    const turn = ((index + hash(seed, index + 4) * 0.7) / shards) * Math.PI * 2;
+    const long = tall * (0.4 + hash(seed, index + 12) * 0.35);
+    brushes.gem({
+      ...style,
+      x: x + Math.cos(turn) * 0.42,
+      y: y - long * 0.2,
+      z: z - Math.sin(turn) * 0.42,
+      width: 0.32,
+      depth: 0.32,
+      height: long * 1.2,
+      turn,
+      lean: -0.42,
+      reveal: partReveal(reveal, 0.4, 1),
+    });
+  }
+}
+
+/** A low launch pad; some carry a ring in the air, some a ship. */
+function drawPad(
+  brushes: Brushes,
+  slot: Slot,
+  x: number,
+  y: number,
+  z: number,
+  height: number,
+  reveal: number,
+  style: Style,
+): void {
+  const seed = slot.seed;
+  brushes.prism({
+    ...style,
+    x,
+    y,
+    z,
+    width: 1.7,
+    depth: 1.7,
+    height: 0.22,
+    reveal: partReveal(reveal, 0, 0.3),
+  });
+  const upper = partReveal(reveal, 0.3, 1);
+  if (upper <= 0) return;
+  if (hash(seed, 1) > 0.45) {
+    const lift = (0.9 + stature(slot) * 1.5) * height;
+    const parts = 12;
+    for (let index = 0; index < parts; index += 1) {
+      if (index / parts > upper) break;
+      const turn = (index / parts) * Math.PI * 2;
+      brushes.box({
+        ...style,
+        x: x + Math.sin(turn) * 0.8,
+        y: y + lift,
+        z: z + Math.cos(turn) * 0.8,
+        width: 0.36,
+        height: 0.13,
+        depth: 0.13,
+        turn,
+        glow: (style.glow ?? 0) * 1.4,
+      });
+    }
+    return;
+  }
+  const tall = (1 + stature(slot) * 1.6) * height;
+  brushes.prism({
+    ...style,
+    x,
+    y: y + 0.3,
+    z,
+    width: 0.52,
+    depth: 0.52,
+    height: tall,
+    reveal: upper,
+  });
+  brushes.gem({
+    ...style,
+    x,
+    y: y + tall - 0.1,
+    z,
+    width: 0.5 * upper,
+    depth: 0.5 * upper,
+    height: 0.8 * upper,
+  });
+}
+
+/** Wide slabs piled a little askew, with pages floating above. */
+function drawPages(
+  brushes: Brushes,
+  slot: Slot,
+  x: number,
+  y: number,
+  z: number,
+  height: number,
+  reveal: number,
+  style: Style,
+): void {
+  const seed = slot.seed;
+  const slabs = Math.max(1, Math.round((1 + stature(slot) * 3) * height));
+  for (let index = 0; index < slabs; index += 1) {
+    brushes.box({
+      ...style,
+      x,
+      y: y + index * 0.26,
+      z,
+      width: 1.55,
+      height: 0.2,
+      depth: 1.05,
+      turn: (hash(seed, index) - 0.5) * 0.5,
+      reveal: partReveal(reveal, (index / slabs) * 0.7, ((index + 1) / slabs) * 0.7),
+    });
+  }
+  const shown = partReveal(reveal, 0.7, 1);
+  if (shown <= 0 || hash(seed, 21) < 0.35) return;
+  for (let index = 0; index < 3; index += 1) {
+    brushes.box({
+      ...style,
+      x: x + (hash(seed, index + 30) - 0.5) * 0.7,
+      y: y + slabs * 0.26 + 0.45 + index * 0.42,
+      z: z + (hash(seed, index + 40) - 0.5) * 0.7,
+      width: 0.72 * shown,
+      height: 0.04,
+      depth: 0.52 * shown,
+      turn: hash(seed, index + 50) * 1.6,
+      lean: 0.16,
+      glow: (style.glow ?? 0) * 1.6,
+    });
+  }
+}
+
+/** A plain block. A quiet grid stays quiet. */
+function drawPlinth(
+  brushes: Brushes,
+  slot: Slot,
+  x: number,
+  y: number,
+  z: number,
+  height: number,
+  reveal: number,
+  style: Style,
+): void {
+  brushes.box({
+    ...style,
+    x,
+    y,
+    z,
+    width: 0.8,
+    height: (0.2 + stature(slot) * 0.6) * height,
+    depth: 0.8,
+    reveal,
+  });
 }
 
 /** What an overcharge leaves behind: fewer, larger, purer crystals. */

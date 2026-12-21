@@ -3,8 +3,9 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Feed } from "../src/feed.js";
 import { startServer, type RunningServer } from "../src/server.js";
 
 let root: string;
@@ -54,10 +55,19 @@ function ask(
   });
 }
 
+const snapshot = { at: 1, islands: [], navigators: [] };
+const leave = vi.fn();
+const feed: Pick<Feed, "subscribe"> = {
+  subscribe: (send) => {
+    send(snapshot);
+    return leave;
+  },
+};
+
 describe("startServer", () => {
   it("serves the page and its assets from the loopback address", async () => {
-    running = await startServer(path.join(root, "web"), 0);
-    expect(running.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    running = await startServer(path.join(root, "web"), 0, feed);
+    expect(running.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#[\w-]{32}$/);
 
     const page = await ask("/?mode=live");
     expect(page).toMatchObject({ status: 200, body: "<p>page</p>" });
@@ -66,7 +76,7 @@ describe("startServer", () => {
   });
 
   it("answers HEAD without a body", async () => {
-    running = await startServer(path.join(root, "web"), 0);
+    running = await startServer(path.join(root, "web"), 0, feed);
     expect(await ask("/", { method: "HEAD" })).toMatchObject({ status: 200, body: "" });
   });
 
@@ -78,22 +88,57 @@ describe("startServer", () => {
     ["another origin", "/", { headers: { origin: "https://evil.example" } }, 403],
     ["a write", "/", { method: "POST" }, 405],
   ])("refuses %s", async (_label, target, options, status) => {
-    running = await startServer(path.join(root, "web"), 0);
+    running = await startServer(path.join(root, "web"), 0, feed);
     expect((await ask(target, options)).status).toBe(status);
   });
 
+  it("streams the world to the holder of the token until the page closes", async () => {
+    running = await startServer(path.join(root, "web"), 0, feed);
+    const { origin, hash } = new URL(running.url);
+    const page = new AbortController();
+    const response = await fetch(`${origin}/world`, {
+      headers: { authorization: `Bearer ${hash.slice(1)}` },
+      signal: page.signal,
+    });
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+    const first = await response.body?.getReader().read();
+    expect(JSON.parse(new TextDecoder().decode(first?.value))).toEqual(snapshot);
+    expect(leave).not.toHaveBeenCalled();
+    page.abort();
+    await vi.waitFor(() => {
+      expect(leave).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each([
+    ["no token", {}],
+    ["a wrong token", { authorization: `Bearer ${"x".repeat(32)}` }],
+  ])("keeps the world from a request with %s", async (_label, headers) => {
+    running = await startServer(path.join(root, "web"), 0, feed);
+    expect(await ask("/world", { headers })).toMatchObject({ status: 401, body: "" });
+  });
+
+  it("makes a new token at each start", async () => {
+    running = await startServer(path.join(root, "web"), 0, feed);
+    const second = await startServer(path.join(root, "web"), 0, feed);
+    second.server.close();
+    expect(new URL(second.url).hash).not.toBe(new URL(running.url).hash);
+  });
+
   it.each([["missing"], ["web/assets"]])("reports a page missing at %s", async (at) => {
-    await expect(startServer(path.join(root, at), 0)).rejects.toMatchObject({
+    await expect(startServer(path.join(root, at), 0, feed)).rejects.toMatchObject({
       code: "ERR_PAGE_MISSING",
     });
   });
 
   it("reports a port that is taken", async () => {
-    running = await startServer(path.join(root, "web"), 0);
+    running = await startServer(path.join(root, "web"), 0, feed);
     const port = Number(new URL(running.url).port);
-    await expect(startServer(path.join(root, "web"), port)).rejects.toMatchObject({
-      code: "ERR_LISTEN",
-      port,
-    });
+    await expect(startServer(path.join(root, "web"), port, feed)).rejects.toMatchObject(
+      {
+        code: "ERR_LISTEN",
+        port,
+      },
+    );
   });
 });

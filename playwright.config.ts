@@ -15,5 +15,7 @@ export default defineConfig({
     command: `node dist/cli.js --no-open --port ${String(PORT)}`,
     url: `http://127.0.0.1:${String(PORT)}/`,
     reuseExistingServer: false,
+    // The tests bring their own world; nobody's records are read.
+    env: { CLAUDE_CONFIG_DIR: "/nonexistent", CODEX_HOME: "/nonexistent" },
   },
 });

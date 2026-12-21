@@ -1,12 +1,14 @@
+import type { IslandKind } from "../../../src/place.js";
 import { createRandom, hash, type Random } from "./maths.js";
-
-/** The kinds of island the look is being judged on. */
-export type IslandKind = "circuit-city" | "data-forest" | "foundry";
 
 export const KIND_COLOURS: Readonly<Record<IslandKind, number>> = {
   "circuit-city": 0x38d6ff,
   "data-forest": 0x4dffa6,
   foundry: 0xff8a3d,
+  "crystal-garden": 0xff7ac6,
+  "orbital-port": 0x8c8cff,
+  archive: 0xffe08a,
+  grid: 0x8fa3c8,
 };
 
 export interface Tile {
@@ -49,10 +51,19 @@ export interface IslandPlan {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  /** Files in each district; without them, an island of full size in five parts. */
+  readonly districts?: readonly number[];
 }
 
-const DISTRICTS = 5;
 const REACH = 7;
+const FULL: readonly number[] = [1, 1, 1, 1, 1];
+
+/** Land area follows the logarithm of the number of files. */
+function scaleOf(districts: readonly number[] | undefined): number {
+  if (districts === undefined) return 1;
+  const files = districts.reduce((sum, count) => sum + count, 0);
+  return Math.min(1.15, Math.max(0.5, Math.sqrt(Math.log2(files + 2) / 12)));
+}
 
 interface Shape {
   /** Distance from the centre as a share of the coast, or above 1 for water. */
@@ -113,6 +124,55 @@ function foundryShape(seed: number): Shape {
   };
 }
 
+/** Six petals around a raised middle. */
+function gardenShape(seed: number): Shape {
+  const phase = hash(seed) * 6.28;
+  return {
+    distance: (x, z) =>
+      Math.hypot(x, z) / (5.1 + 1.3 * Math.cos(Math.atan2(z, x) * 6 + phase)),
+    top: (x, z) => Math.max(0, 1.2 - Math.floor(Math.hypot(x, z) / 1.8) * 0.4),
+    depth: (distance, noise) => 0.5 + (1 - distance) * 5.5 * (0.4 + noise * 0.6),
+    spacing: 1.75,
+    aligned: false,
+  };
+}
+
+/** A wide ring around open space, and a pad in the middle. */
+function portShape(): Shape {
+  return {
+    distance: (x, z) => {
+      const out = Math.hypot(x, z);
+      if (out < 1.7) return out / 6.6;
+      return out < 3.2 && Math.min(Math.abs(x), Math.abs(z)) > 0.6 ? 2 : out / 6.6;
+    },
+    top: () => 0,
+    depth: (distance) => (distance > 0.85 ? 0.9 : 0.4),
+    spacing: 2.2,
+    aligned: false,
+  };
+}
+
+/** Long terraces, each a step higher than the one in front. */
+function archiveShape(): Shape {
+  return {
+    distance: (x, z) => Math.max(Math.abs(x) / 6.4, Math.abs(z) / 4.2),
+    top: (_x, z) => 0.55 * (2 - Math.floor((z + 4.5) / 3)),
+    depth: () => 1.1,
+    spacing: 2,
+    aligned: true,
+  };
+}
+
+function gridShape(): Shape {
+  return {
+    distance: (x, z) => Math.max(Math.abs(x), Math.abs(z)) / 5,
+    top: () => 0,
+    depth: () => 0.6,
+    spacing: 2,
+    aligned: true,
+  };
+}
+
 function shapeOf(kind: IslandKind, seed: number): Shape {
   switch (kind) {
     case "circuit-city":
@@ -121,14 +181,23 @@ function shapeOf(kind: IslandKind, seed: number): Shape {
       return forestShape(seed);
     case "foundry":
       return foundryShape(seed);
+    case "crystal-garden":
+      return gardenShape(seed);
+    case "orbital-port":
+      return portShape();
+    case "archive":
+      return archiveShape();
+    case "grid":
+      return gridShape();
   }
 }
 
-function buildTiles(shape: Shape, seed: number): Tile[] {
+function buildTiles(shape: Shape, seed: number, scale: number): Tile[] {
   const found: { x: number; z: number; distance: number; rank: number }[] = [];
-  for (let x = -REACH; x <= REACH; x += 1) {
-    for (let z = -REACH; z <= REACH; z += 1) {
-      const distance = shape.distance(x, z);
+  const reach = Math.ceil(REACH * scale);
+  for (let x = -reach; x <= reach; x += 1) {
+    for (let z = -reach; z <= reach; z += 1) {
+      const distance = shape.distance(x / scale, z / scale);
       if (distance > 1) continue;
       const rank = distance + hash(seed + x * 13, z * 7) * 0.18;
       found.push({ x, z, distance, rank });
@@ -139,7 +208,7 @@ function buildTiles(shape: Shape, seed: number): Tile[] {
   return found.map(({ x, z, distance }, index) => ({
     x,
     z,
-    top: shape.top(x, z, distance),
+    top: shape.top(x / scale, z / scale, distance),
     depth: shape.depth(distance, hash(seed + x * 5, z * 11)),
     order: index / Math.max(1, found.length - 1),
     rim: [
@@ -151,12 +220,31 @@ function buildTiles(shape: Shape, seed: number): Tile[] {
   }));
 }
 
-function districtAt(x: number, z: number): number {
-  const turn = Math.atan2(z, x) / (Math.PI * 2) + 0.5;
-  return Math.min(DISTRICTS - 1, Math.floor(turn * DISTRICTS));
+/** Districts are slices around the centre, wider where there are more files. */
+function createDistricts(files: readonly number[]): (x: number, z: number) => number {
+  const widths = files.map((count) => Math.log2(count + 1));
+  const total = widths.reduce((sum, width) => sum + width, 0);
+  return (x, z) => {
+    let rest = (Math.atan2(z, x) / (Math.PI * 2) + 0.5) * total;
+    const found = widths.findIndex((width) => {
+      rest -= width;
+      return rest < 0;
+    });
+    return found < 0
+      ? Math.max(
+          0,
+          widths.findLastIndex((width) => width > 0),
+        )
+      : found;
+  };
 }
 
-function buildSlots(tiles: readonly Tile[], shape: Shape, random: Random): Slot[] {
+function buildSlots(
+  tiles: readonly Tile[],
+  shape: Shape,
+  random: Random,
+  districtAt: (x: number, z: number) => number,
+): Slot[] {
   const slots: Slot[] = [];
   for (const [index, tile] of tiles.entries()) {
     if (shape.aligned && (tile.x % 2 !== 0 || tile.z % 2 !== 0)) continue;
@@ -176,18 +264,26 @@ function buildSlots(tiles: readonly Tile[], shape: Shape, random: Random): Slot[
   return slots;
 }
 
+export type { IslandKind };
+
 /** The same plan always gives the same island. */
 export function buildIsland(plan: IslandPlan): Island {
   const shape = shapeOf(plan.kind, plan.seed);
-  const tiles = buildTiles(shape, plan.seed);
+  const scale = scaleOf(plan.districts);
+  const tiles = buildTiles(shape, plan.seed, scale);
   return {
     kind: plan.kind,
     name: plan.name,
     x: plan.x,
     y: plan.y,
     z: plan.z,
-    radius: REACH,
+    radius: REACH * scale,
     tiles,
-    slots: buildSlots(tiles, shape, createRandom(plan.seed)),
+    slots: buildSlots(
+      tiles,
+      shape,
+      createRandom(plan.seed),
+      createDistricts(plan.districts ?? FULL),
+    ),
   };
 }

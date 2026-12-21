@@ -19,6 +19,8 @@ export interface Overcharge {
   readonly start: number;
   readonly peak: number;
   readonly settle: number;
+  /** The places affected; the whole district without them. */
+  readonly slots?: readonly number[];
 }
 
 export type Act = "rest" | "focus" | "stand" | "read" | "write" | "execute" | "search";
@@ -105,6 +107,13 @@ const HIDDEN: SlotState = {
   dense: 0,
 };
 
+/** Seconds a scaffold takes at most; its commit may never come. */
+const SCAFFOLD = 21;
+
+function scaffoldEnd({ start, at }: Commit, share: number): number {
+  return lerp(start, Math.min(at, start + SCAFFOLD), share);
+}
+
 /** What stands on one slot at time `t`. */
 export function slotState(
   touches: readonly Commit[],
@@ -121,7 +130,7 @@ export function slotState(
     if (index > 0 && t >= touch.start) {
       shell = Math.max(
         shell,
-        t < touch.at ? smooth(touch.start, lerp(touch.start, touch.at, 0.7), t) : 0,
+        t < touch.at ? smooth(touch.start, scaffoldEnd(touch, 0.7), t) : 0,
       );
     }
     if (t >= touch.at) {
@@ -142,7 +151,7 @@ export function slotState(
   }
 
   return {
-    reveal: smooth(first.start, lerp(first.start, first.at, 0.8), t),
+    reveal: smooth(first.start, scaffoldEnd(first, 0.8), t),
     solid: smooth(first.at, first.at + 0.18, t),
     height: Math.min(1, 0.62 + 0.13 * growth),
     flash,

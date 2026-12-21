@@ -3,12 +3,8 @@ import { describe, expect, it } from "vitest";
 import { gitEnvironment, parseChanges, parseLog } from "../src/git.js";
 import { isUnwritten, kindOf, MAX_DISTRICTS, planDistricts } from "../src/place.js";
 import type { AgentRecord } from "../src/record.js";
-import {
-  mapLimited,
-  reportIsland,
-  reportNavigator,
-  type Spot,
-} from "../src/snapshot.js";
+import { mapLimited } from "../src/observe.js";
+import { reportIsland, reportNavigator, type Spot } from "../src/snapshot.js";
 
 describe("gitEnvironment", () => {
   it("drops what redirects Git and keeps the rest", () => {
@@ -135,7 +131,7 @@ describe("reportIsland", () => {
     removed: 0,
   });
   const files = ["src/a.ts", "src/b.ts"];
-  const report = reportIsland(
+  const { first: report, pending } = reportIsland(
     { folder: "/home/me/secret/lantern", name: "lantern" },
     {
       files,
@@ -144,9 +140,7 @@ describe("reportIsland", () => {
         { at: 2, changes: [change("src/b.ts", "src/a.ts"), change("src/c.ts")] },
         { at: 3, changes: [change("yarn.lock")] },
       ],
-      pending: undefined,
     },
-    planDistricts(files),
   );
 
   it("counts a file as fresh once, also after it moved", () => {
@@ -159,6 +153,13 @@ describe("reportIsland", () => {
 
   it("says that uncommitted change is unknown", () => {
     expect(report.pending).toBeNull();
+    expect(pending(undefined)).toBeNull();
+  });
+
+  it("keeps an amount unknown when one file of a district was not counted", () => {
+    expect(
+      pending([change("src/a.ts"), { ...change("src/new.ts"), added: null }]),
+    ).toEqual([{ district: 0, files: 2, fresh: 1, added: null, removed: 0 }]);
   });
 
   it("keeps the folder to itself", () => {
@@ -213,11 +214,17 @@ describe("reportNavigator", () => {
     });
   });
 
-  it("forgets the end of a reply when the next one starts", () => {
+  it("tells replies apart, however often their start and end are said", () => {
     const edges = [record(0, { cwd: "/a" })];
-    const ended = record(1, { reply: "ended" });
-    expect(report([ended, record(2)], edges)?.endedAt).toBe(1);
-    expect(report([ended, record(2, { reply: "running" })], edges)?.endedAt).toBeNull();
+    const running = (at: number) => record(at, { reply: "running" });
+    const ended = (at: number) => record(at, { reply: "ended" });
+    expect(report([ended(1), record(2)], edges)?.replies).toEqual([{ from: 1, to: 1 }]);
+    expect(
+      report([running(1), running(2), ended(3), ended(4), running(5)], edges)?.replies,
+    ).toEqual([
+      { from: 1, to: 3 },
+      { from: 5, to: null },
+    ]);
   });
 
   it("is absent without a recent record or without an island", () => {

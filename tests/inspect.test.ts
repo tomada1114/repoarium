@@ -19,7 +19,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { isolatedGitEnv } from "../scripts/lib/git-env.mjs";
 import { run } from "../src/cli.js";
-import { takeSnapshot, type Snapshot } from "../src/snapshot.js";
+import { World, type WorldOptions } from "../src/observe.js";
+import type { Snapshot } from "../src/report.js";
 
 /** Stands in every place that must never be shown. */
 const SECRET = "PLANTED";
@@ -223,13 +224,19 @@ function fingerprint(folder: string): string[] {
     });
 }
 
-function options(...folders: string[]): Parameters<typeof takeSnapshot>[0] {
+function options(...folders: string[]): WorldOptions {
   return {
     claudeHome: inHome(".claude"),
     codexHome: inHome(".codex"),
     folders,
     now: NOW,
   };
+}
+
+async function takeSnapshot(given: WorldOptions): Promise<Snapshot> {
+  const world = await World.open(given);
+  await world.look(given.now);
+  return world.snapshot();
 }
 
 /** The text that the command prints. */
@@ -240,7 +247,8 @@ async function inspect(...folders: string[]): Promise<string> {
     out: (text) => (printed += text),
     err: (text) => (printed += text),
     open: () => undefined,
-    inspect: (given) => takeSnapshot(options(...given)),
+    look: (given) => World.open(options(...given)),
+    clock: () => NOW,
   });
   expect(exitCode).toBe(0);
   return printed;
@@ -322,7 +330,7 @@ describe("inspect", () => {
       ],
     );
     expect([...keys].sort()).toEqual(
-      "act added at commits cues district districts endedAt files fresh island islands kind lastAt look name navigators pending removed seed small touches"
+      "act added at commits cues district districts files fresh from island islands kind lastAt look name navigators pending removed replies seed since small to touches"
         .split(" ")
         .sort(),
     );
@@ -344,11 +352,11 @@ describe("inspect", () => {
     expect(islands.find(({ name }) => name === "partial")?.commits).toEqual([
       {
         at: 1_700_002_000,
-        touches: [{ district: 0, files: 1, fresh: 1, added: 0, removed: 0 }],
+        touches: [{ district: 0, files: 1, fresh: 1, added: null, removed: null }],
       },
       {
         at: 1_700_002_100,
-        touches: [{ district: 0, files: 1, fresh: 0, added: 0, removed: 0 }],
+        touches: [{ district: 0, files: 1, fresh: 0, added: null, removed: null }],
       },
     ]);
   });
@@ -380,18 +388,18 @@ describe("inspect", () => {
           {
             at: 1_700_000_000,
             touches: [
-              { district: 0, files: 1, fresh: 1, added: 2, removed: 0 },
-              { district: 1, files: 1, fresh: 1, added: 1, removed: 0 },
+              { district: 0, files: 1, fresh: 1, added: null, removed: null },
+              { district: 1, files: 1, fresh: 1, added: null, removed: null },
             ],
           },
           {
             at: 1_700_000_200,
-            touches: [{ district: 0, files: 1, fresh: 0, added: 2, removed: 1 }],
+            touches: [{ district: 0, files: 1, fresh: 0, added: null, removed: null }],
           },
         ],
         pending: [
           { district: 0, files: 1, fresh: 0, added: 1, removed: 3 },
-          { district: 1, files: 1, fresh: 1, added: 0, removed: 0 },
+          { district: 1, files: 1, fresh: 1, added: null, removed: null },
         ],
       },
     ]);
@@ -400,7 +408,7 @@ describe("inspect", () => {
     expect(claude).toMatchObject({
       island: 0,
       lastAt: NOW - 50,
-      endedAt: null,
+      replies: [{ from: NOW - 60, to: null }],
       cues: [
         { at: NOW - 50, act: "execute", district: null },
         { at: NOW - 50, act: "write", district: 0 },
@@ -410,7 +418,7 @@ describe("inspect", () => {
     expect(codex).toMatchObject({
       island: 0,
       lastAt: NOW - 10,
-      endedAt: NOW - 10,
+      replies: [{ from: NOW - 39, to: NOW - 10 }],
       cues: [
         { at: NOW - 30, act: "execute", district: null },
         { at: NOW - 20, act: "write", district: 0 },
@@ -459,6 +467,61 @@ describe("inspect", () => {
     await expect(
       takeSnapshot(options(path.join(root, "nowhere"))),
     ).rejects.toMatchObject({ code: "ERR_FOLDER_UNREADABLE" });
+  });
+});
+
+describe("World.look", () => {
+  it("says only what is new: commits with amounts, open work, a new island", async () => {
+    const repo = path.join(root, "alive");
+    mkdirSync(repo);
+    git(repo, ["init", "-q"]);
+    write(path.join(repo, "a.ts"), "1\n");
+    commit(repo, NOW - 5000);
+    const claudeHome = path.join(root, "alive-claude");
+    const world = await World.open({
+      claudeHome,
+      codexHome: claudeHome,
+      folders: [repo],
+      now: NOW,
+    });
+    expect(world.snapshot().islands[0]?.pending).toBeNull();
+    expect((await world.look(NOW))?.changes).toEqual([
+      { island: 0, commits: [], pending: [] },
+    ]);
+    expect(await world.look(NOW + 1)).toBeUndefined();
+
+    write(path.join(repo, "a.ts"), "1\n2\n3\n");
+    commit(repo, NOW + 2);
+    const added = { district: 0, files: 1, fresh: 0, added: 2, removed: 0 };
+    expect((await world.look(NOW + 3))?.changes).toEqual([
+      { island: 0, commits: [{ at: NOW + 2, touches: [added] }], pending: [] },
+    ]);
+    expect(await world.look(NOW + 4)).toBeUndefined();
+
+    write(path.join(repo, "a.ts"), "1\n");
+    const tree = path.join(root, "alive-second");
+    mkdirSync(tree);
+    git(tree, ["init", "-q"]);
+    write(path.join(tree, "main.go"), "x\n");
+    commit(tree, NOW + 5);
+    write(
+      path.join(claudeHome, "projects", "p", "s.jsonl"),
+      line({
+        type: "user",
+        cwd: tree,
+        timestamp: iso(NOW + 14),
+        message: { content: SECRET },
+      }),
+    );
+    const update = await world.look(NOW + 15);
+    expect(update).toMatchObject({
+      islands: [{ name: "alive-second", kind: "orbital-port" }],
+      changes: [{ island: 0, commits: [], pending: [{ removed: 2 }] }],
+      navigators: [{ island: 1, since: NOW + 14 }],
+    });
+    expect(JSON.stringify(update)).not.toContain(SECRET);
+    // Half an hour of silence, and it has left.
+    expect((await world.look(NOW + 1900))?.navigators).toEqual([]);
   });
 });
 

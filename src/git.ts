@@ -65,8 +65,9 @@ function split(out: string): string[] {
 export interface Change {
   readonly file: string;
   readonly from: string | undefined;
-  readonly added: number;
-  readonly removed: number;
+  /** Lines, or `null` where they were not counted. */
+  readonly added: number | null;
+  readonly removed: number | null;
 }
 
 export interface OwnCommit {
@@ -85,7 +86,7 @@ export function parseChanges(parts: readonly string[]): Change[] {
     const amounts = /^(\d+|-)\t(\d+|-)\t/.exec(part);
     if (amounts === null) {
       if (part !== "") {
-        changes.push({ file: part, from: undefined, added: 0, removed: 0 });
+        changes.push({ file: part, from: undefined, added: null, removed: null });
       }
       continue;
     }
@@ -121,7 +122,10 @@ export function parseLog(out: string): OwnCommit[] {
     .sort((a, b) => a.at - b.at);
 }
 
-async function readOwnCommits(top: string): Promise<OwnCommit[]> {
+async function logOwnCommits(
+  top: string,
+  form: readonly string[],
+): Promise<OwnCommit[] | undefined> {
   const config = ["config", "-z", "--get-regexp", String.raw`^(user|author)\.email$`];
   const { out: emails } = await runGit(top, config);
   // Git compares the addresses itself, so nobody else's ever enters this process.
@@ -131,27 +135,36 @@ async function readOwnCommits(top: string): Promise<OwnCommit[]> {
     .map((email) => `--author=<${email}>`);
   if (authors.length === 0) return [];
 
-  const log = (...form: readonly string[]): Promise<GitResult> =>
-    runGit(top, [
-      "log",
-      "-z",
-      ...form,
-      `--format=%x01%at`,
-      "--no-show-signature",
-      "--no-merges",
-      "--fixed-strings",
-      "--regexp-ignore-case",
-      ...DIFF_SAFETY,
-      ...new Set(authors),
-      "HEAD",
-      "--branches",
-      "--",
-    ]);
-  const full = await log("--numstat", "-M");
-  if (full.code === 0) return parseLog(full.out);
-  // A clone without file contents cannot count lines, but it knows the paths.
-  const paths = await log("--name-only", "--no-renames");
-  return paths.code === 0 ? parseLog(paths.out) : [];
+  const { code, out } = await runGit(top, [
+    "log",
+    "-z",
+    ...form,
+    `--format=%x01%at`,
+    "--no-show-signature",
+    "--no-merges",
+    "--fixed-strings",
+    "--regexp-ignore-case",
+    ...DIFF_SAFETY,
+    ...new Set(authors),
+    "HEAD",
+    "--branches",
+    "--",
+  ]);
+  return code === 0 ? parseLog(out) : undefined;
+}
+
+/** Counting lines takes Git half a minute in a large history; naming files does not. */
+const PATHS = ["--name-only", "--no-renames"];
+
+/** Your commits made since a time, with their amounts where Git can count them. */
+export async function readNewCommits(top: string, since: number): Promise<OwnCommit[]> {
+  const from = `--since=${String(Math.floor(since))}`;
+  return (
+    (await logOwnCommits(top, [from, "--numstat", "-M"])) ??
+    // A clone without file contents cannot count lines, but it knows the paths.
+    (await logOwnCommits(top, [from, ...PATHS])) ??
+    []
+  );
 }
 
 /** Whether a program named by a `filter` setting would run on a tracked file. */
@@ -185,7 +198,7 @@ async function hasActiveFilter(top: string): Promise<boolean> {
 }
 
 /** Uncommitted work, or `undefined` where looking would run somebody's program. */
-async function readPending(top: string): Promise<Change[] | undefined> {
+export async function readPending(top: string): Promise<Change[] | undefined> {
   if (await hasActiveFilter(top)) return undefined;
   const [tracked, untracked] = await Promise.all([
     runGit(top, [
@@ -207,8 +220,8 @@ async function readPending(top: string): Promise<Change[] | undefined> {
     ...split(untracked.out).map((file) => ({
       file,
       from: undefined,
-      added: 0,
-      removed: 0,
+      added: null,
+      removed: null,
     })),
   ];
 }
@@ -237,16 +250,12 @@ export async function findRepository(
 export interface Repository {
   readonly files: readonly string[];
   readonly commits: readonly OwnCommit[];
-  readonly pending: readonly Change[] | undefined;
 }
 
 /** Reads a repository, or gives `undefined` for one without a commit of yours. */
 export async function readRepository(top: string): Promise<Repository | undefined> {
-  const commits = await readOwnCommits(top);
-  if (commits.length === 0) return undefined;
-  const [tree, pending] = await Promise.all([
-    runGit(top, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]),
-    readPending(top),
-  ]);
-  return { files: split(tree.out), commits, pending };
+  const commits = await logOwnCommits(top, PATHS);
+  if (commits === undefined || commits.length === 0) return undefined;
+  const tree = await runGit(top, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+  return { files: split(tree.out), commits };
 }

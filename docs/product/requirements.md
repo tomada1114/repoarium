@@ -77,7 +77,6 @@ alone. `#FF2E88` is reserved for overcharge.
 | Execute                         | ripples at its feet                                          |
 | Search or an external tool      | an antenna rises above its head                              |
 | Commit                          | scaffolds crystallise together and a wave crosses the island |
-| Push                            | light runs from the island to the core                       |
 
 One session is one navigator; a sub-agent is a half-size copy. Head shape and colour are
 fixed per session. A navigator has three states:
@@ -87,6 +86,12 @@ fixed per session. A navigator has three states:
 | Active  | a record within the last 60 s                    | runs and builds        |
 | Focused | silent, but the reply has not ended              | pulses slowly in place |
 | Resting | 10 s after the reply ended, or 10 min of silence | sits, light off        |
+
+A push is not shown: nothing that may be read says that one happened.
+
+The world runs 3 s behind, so that a record arrives before its moment is drawn. One
+district written 24 times within 5 minutes overcharges the places worked on; it settles
+at the next commit there or after 2 minutes without a write.
 
 Waiting for approval cannot be told from a long task, so it is never claimed.
 
@@ -128,7 +133,9 @@ What is taken from an agent's records is time, kind of tool and place only.
 - Record lines also contain conversation, so the claim is exact: the reader extracts the
   allowed fields and neither stores nor sends the rest.
 - File names become districts on the server and never reach the browser.
-- `npx repoarium inspect` prints exactly what the browser would receive.
+- `npx repoarium inspect` prints exactly what the browser would receive on opening.
+- Lines are counted only for uncommitted change and for commits made while it runs.
+  Counting a whole history takes Git half a minute; naming its files does not.
 - Repositories in the records are found automatically. `npx repoarium <folder>` adds the
   ones inside a folder. Nothing else is searched.
 - An unreadable or changed record format never breaks the world: it runs on Git alone.

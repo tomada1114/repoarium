@@ -32,13 +32,19 @@ import {
 } from "../core/world.js";
 import { BlockBatch, Surface } from "./blocks.js";
 import { Beams, createBackdrop, createFloor, Sparks } from "./light.js";
-import { accentOf, drawNavigator } from "./navigator.js";
+import { accentOf, drawNavigator, mixDim } from "./navigator.js";
 import { drawStructure, type Brushes } from "./structures.js";
 
 const PITCH = (33 * Math.PI) / 180;
 const CORE = { x: 0, y: 3, z: 0 } as const;
 const CORE_COLOUR = 0x9fc4ff;
 const WAVE_SPEED = 13;
+
+function surfaceOf({ kind }: Island, energy: number): number {
+  if (kind === "circuit-city") return Surface.city;
+  if (kind === "data-forest") return Surface.forest;
+  return kind === "foundry" ? Surface.lava - 0.4 * (1 - energy) : Surface.crystal;
+}
 
 /** Draws any moment of a script. Holds no state that depends on the last frame. */
 export class Stage {
@@ -47,14 +53,14 @@ export class Stage {
   private readonly composer: EffectComposer;
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 1, 400);
-  private readonly boxes = new BlockBatch(new BoxGeometry(1, 1, 1), 9000);
-  private readonly gems = new BlockBatch(new OctahedronGeometry(0.5, 0), 1400);
+  private readonly boxes = new BlockBatch(new BoxGeometry(1, 1, 1), 40_000);
+  private readonly gems = new BlockBatch(new OctahedronGeometry(0.5, 0), 8000);
   private readonly prisms = new BlockBatch(
     new CylinderGeometry(0.42, 0.5, 1, 6, 1),
-    900,
+    6000,
   );
-  private readonly actorBoxes = new BlockBatch(new BoxGeometry(1, 1, 1), 400, 0.2);
-  private readonly actorGems = new BlockBatch(new OctahedronGeometry(0.5, 0), 40, 0.2);
+  private readonly actorBoxes = new BlockBatch(new BoxGeometry(1, 1, 1), 2000, 0.2);
+  private readonly actorGems = new BlockBatch(new OctahedronGeometry(0.5, 0), 100, 0.2);
   private readonly cores = new BlockBatch(new IcosahedronGeometry(0.5, 0), 4);
   private readonly beams = new Beams();
   private readonly sparks = new Sparks();
@@ -224,7 +230,12 @@ export class Stage {
     };
     set("time", t);
     set("wave", wave);
-    set("strength", (this.script.births[0] ?? 0) < 0 ? 1 : smooth(0, 1.5, t));
+    set("strength", this.isStanding() ? 1 : smooth(0, 1.5, t));
+  }
+
+  /** Whether the world was there before the script began. */
+  private isStanding(): boolean {
+    return this.script.duration === Infinity || (this.script.births[0] ?? 0) < 0;
   }
 
   /** Light on the core: how much has just been committed anywhere. */
@@ -237,7 +248,7 @@ export class Stage {
   }
 
   private drawCore(t: number): void {
-    const born = overshoot(t / 0.7);
+    const born = this.isStanding() ? 1 : overshoot(t / 0.7);
     const light = this.activity(t);
     const beat = 0.5 + 0.5 * Math.sin(t * 1.6);
     const size = 3.1 * born * (1 + light * 0.05);
@@ -324,20 +335,15 @@ export class Stage {
     const births = this.births[index] ?? [];
     const birth = this.script.births[index] ?? 0;
     if (t < birth) return;
-    const colour = KIND_COLOURS[island.kind];
     const recent = this.script.commits.filter(
       (c) => c.island === index && t >= c.at && t < c.at + 1.3,
     );
     const awake = this.awakening(index, t);
     const energy = islandEnergy(this.script, index, t);
     // Asleep, an island is an outline; awake, it is lit and light keeps flowing.
+    const colour = mixDim(KIND_COLOURS[island.kind], lerp(0.5, 1, energy));
     const lit = 0.16 + 0.84 * energy;
-    const surface =
-      island.kind === "circuit-city"
-        ? Surface.city
-        : island.kind === "data-forest"
-          ? Surface.forest
-          : Surface.lava - 0.4 * (1 - energy);
+    const surface = surfaceOf(island, energy);
 
     for (const [tileIndex, tile] of island.tiles.entries()) {
       const age = t - (births[tileIndex] ?? 0);
@@ -371,7 +377,7 @@ export class Stage {
         seed: index * 13,
       });
       if (island.kind === "circuit-city")
-        this.hangPlates(tile, x, top, z, rise, colour);
+        this.hangPlates(island, tile, x, top, z, rise, colour);
       if (island.kind === "data-forest")
         this.hangRoot(tile, x, top, z, rise, colour, t);
     }
@@ -379,11 +385,21 @@ export class Stage {
     const overcharge = this.script.overcharges.find((o) => o.island === index);
     const touches = this.touches[index] ?? [];
     for (const [slotIndex, slot] of island.slots.entries()) {
-      const mine = slot.district === overcharge?.district ? overcharge : undefined;
+      const isHot =
+        overcharge?.slots?.includes(slotIndex) ??
+        slot.district === overcharge?.district;
+      const mine = isHot ? overcharge : undefined;
       const state = slotState(touches[slotIndex] ?? [], mine, t);
       const reach = Math.hypot(slot.x, slot.z) / 9;
       const flow = Math.max(0, 1 - Math.abs(((t * 0.32 - reach) % 1) + 0.5) * 6);
-      drawStructure(this.brushes, island, slot, state, lit + energy * flow * 0.4);
+      drawStructure(
+        this.brushes,
+        island,
+        slot,
+        state,
+        lit + energy * flow * 0.4,
+        colour,
+      );
       const x = island.x + slot.x;
       const y = island.y + slot.top;
       const z = island.z + slot.z;
@@ -419,6 +435,7 @@ export class Stage {
   }
 
   private hangPlates(
+    island: Island,
     tile: Island["tiles"][number],
     x: number,
     top: number,
@@ -427,7 +444,7 @@ export class Stage {
     colour: number,
   ): void {
     for (let layer = 1; layer <= 3; layer += 1) {
-      const reach = 6 - layer * 1.4;
+      const reach = island.radius - 1 - layer * 1.4;
       if (Math.abs(tile.x) > reach || Math.abs(tile.z) > reach) continue;
       const edge = Math.abs(tile.x) > reach - 1 || Math.abs(tile.z) > reach - 1;
       this.boxes.add({
@@ -543,10 +560,11 @@ export class Stage {
     if (laid <= 0) return;
     const length = Math.hypot(island.x, island.z);
     const from = 4.2;
-    const to = length - 5.6;
+    const to = length - island.radius * 0.8;
     const steps = Math.max(1, Math.round((to - from) / 0.8));
     const turn = Math.atan2(island.x, island.z);
-    const colour = KIND_COLOURS[island.kind];
+    const energy = islandEnergy(this.script, index, t);
+    const colour = mixDim(KIND_COLOURS[island.kind], lerp(0.45, 1, energy));
     const pushes = this.script.commits.filter(
       (c) => c.push && c.island === index && t > c.at + 0.1 && t < c.at + 1.1,
     );
@@ -554,19 +572,19 @@ export class Stage {
       const share = step / steps;
       if (share > laid) break;
       const distance = lerp(from, to, share);
-      let light = 0.1 + 0.1 * Math.max(0, Math.sin(share * 9 + t * 1.3));
+      let light = (0.1 + 0.1 * Math.max(0, Math.sin(share * 9 + t * 1.3))) * energy;
       for (const push of pushes) {
         const head = 1 - (t - push.at - 0.1) / 0.85;
         light += 2.2 * Math.exp(-(((share - head) * 7) ** 2));
       }
-      light += smooth(share - 0.02, share + 0.02, laid) < 1 ? 1.2 : 0;
+      light += laid < 1 && smooth(share - 0.02, share + 0.02, laid) < 1 ? 1.2 : 0;
       this.boxes.add({
         x: (island.x / length) * distance,
         y: lerp(CORE.y - 1.4, island.y - 0.1, share) - Math.sin(share * Math.PI) * 1.1,
         z: (island.z / length) * distance,
-        width: 0.95,
+        width: lerp(0.22, 0.95, energy),
         height: 0.1,
-        depth: 0.5,
+        depth: lerp(0.22, 0.5, energy),
         turn,
         colour,
         glow: light,

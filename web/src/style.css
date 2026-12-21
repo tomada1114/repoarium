@@ -57,6 +57,18 @@ canvas,
   pointer-events: none;
 }
 
+body[data-mode="now"] #status {
+  top: auto;
+  bottom: 24px;
+  opacity: 0;
+  transition: opacity 0.8s;
+}
+
+body[data-mode="now"] #status[data-visible="true"],
+body[data-over="true"] #status {
+  opacity: 1;
+}
+
 nav {
   position: fixed;
   top: 16px;
@@ -75,6 +87,7 @@ nav:focus-within {
 }
 
 body[data-mode="growth"] #turn,
+body[data-mode="now"] nav button:not(#turn),
 body[data-mode="trial"] nav {
   display: none;
 }
