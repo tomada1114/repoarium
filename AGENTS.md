@@ -40,8 +40,6 @@ pnpm package:check # build and pack once, then run every artifact check
 pnpm package:smoke # install the tarball into throwaway consumers and run it
 pnpm docs:build    # TypeDoc into docs/api/
 pnpm repo:labels   # create/update GitHub labels from .github/labels.yml
-pnpm bootstrap:e2e # run scripts/bootstrap.mjs end to end for every profile
-pnpm bootstrap:check # install and run the full gate in every generated profile
 ```
 
 Run a single test file with `pnpm exec vitest run tests/<name>.test.ts`.
@@ -111,13 +109,6 @@ tier file carries its model, effort and instructions, and a bare `model` drops t
 Pick the tier by its `description`. Most work needs no delegation, and a decision that
 needs this conversation stays with the main session. Repository prose names tiers by
 role only, never a model or an effort level.
-
-<!-- template-only:start -->
-
-The tier files are generated outside this repository from the owner's canonical tier
-definitions and arrive by pull request; never edit them by hand.
-
-<!-- template-only:end -->
 
 ## Security and human approval
 
