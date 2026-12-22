@@ -12,16 +12,6 @@ import {
   Vector3,
 } from "three";
 
-/** What the shader paints on a block besides its colour. */
-export const Surface = {
-  crystal: 0,
-  city: 1,
-  forest: 2,
-  /** Up to `lava` for molten; down to `lava - 0.4` for crusted over. */
-  lava: 3,
-  matte: 4,
-} as const;
-
 export interface Block {
   readonly x: number;
   /** Bottom of the block. */
@@ -31,162 +21,92 @@ export interface Block {
   readonly height: number;
   readonly depth: number;
   readonly colour: number;
+  /** Multiplies the colour. */
+  readonly shade?: number;
   readonly turn?: number;
-  readonly lean?: number;
-  /** 0 draws a scaffold of light, 1 a filled block. */
-  readonly solid?: number;
   /** Brightness of the edges and, faintly, of the faces. */
   readonly glow?: number;
   /** White light mixed over everything. */
   readonly flash?: number;
-  readonly heat?: number;
-  /** Share of the block drawn, from the bottom. */
-  readonly reveal?: number;
-  readonly surface?: number;
-  readonly seed?: number;
+  /** How many of the eight windows are lit, two on each side. */
+  readonly windows?: number;
+  /** Decides which of them, 0 to 1. */
+  readonly pattern?: number;
+}
+
+/** The light that falls on everything. */
+export interface Daylight {
+  /** Linear red, green and blue that multiply every colour. */
+  readonly tint: readonly [number, number, number];
+  /** Share of those windows whose light is already on. */
+  readonly lit: number;
 }
 
 const VERTEX = /* glsl */ `
 attribute vec3 corner;
 attribute vec3 colour;
-attribute vec4 state;
-attribute vec3 extra;
-uniform float time;
-uniform float nearer;
+attribute vec3 light;
+varying vec3 vAt;
+varying vec3 vSide;
 varying vec3 vCorner;
 varying vec3 vNormalView;
-varying vec3 vLocal;
-varying vec3 vWorld;
-varying vec3 vWorldNormal;
+varying float vUp;
+varying float vTall;
 varying vec3 vColour;
-varying vec4 vState;
-varying vec3 vExtra;
-
-float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+varying vec3 vLight;
 
 void main() {
+  vAt = position;
+  vSide = normal;
   vec4 placed = instanceMatrix * vec4(position, 1.0);
-  // Overcharge tears the block into horizontal slices.
-  float slice = floor(placed.y * 5.0) + extra.y * 7.0;
-  float beat = floor(time * 15.0);
-  float tear = step(0.62, hash(slice + beat * 1.7));
-  placed.x += (hash(slice * 3.1 + beat) - 0.5) * 0.75 * tear * state.z;
-  placed.z += (hash(slice * 5.7 + beat) - 0.5) * 0.75 * tear * state.z;
   vCorner = corner;
-  vLocal = position + 0.5;
-  vWorld = placed.xyz;
-  vWorldNormal = normalize(mat3(instanceMatrix) * normal);
-  vNormalView = normalize(normalMatrix * vWorldNormal);
+  vUp = position.y + 0.5;
+  vTall = placed.y;
+  vNormalView = normalize(normalMatrix * normalize(mat3(instanceMatrix) * normal));
   vColour = colour;
-  vState = state;
-  vExtra = extra;
+  vLight = light;
   gl_Position = projectionMatrix * viewMatrix * placed;
-  gl_Position.z -= nearer;
 }
 `;
 
 const FRAGMENT = /* glsl */ `
-uniform float time;
-uniform vec3 hot;
 varying vec3 vCorner;
 varying vec3 vNormalView;
-varying vec3 vLocal;
-varying vec3 vWorld;
-varying vec3 vWorldNormal;
+varying float vUp;
+varying float vTall;
 varying vec3 vColour;
-varying vec4 vState;
-varying vec3 vExtra;
+varying vec3 vLight;
+varying vec3 vAt;
+varying vec3 vSide;
+uniform vec3 tint;
+uniform float lit;
 
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-
-float cracks(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 inner = fract(p);
-  float nearest = 8.0;
-  float second = 8.0;
-  for (int i = -1; i <= 1; i++) {
-    for (int j = -1; j <= 1; j++) {
-      vec2 o = vec2(float(i), float(j));
-      vec2 q = o + vec2(hash2(cell + o), hash2(cell + o + 9.2)) - inner;
-      float d = dot(q, q);
-      if (d < nearest) { second = nearest; nearest = d; }
-      else if (d < second) { second = d; }
-    }
-  }
-  return sqrt(second) - sqrt(nearest);
+/** 1 inside a lit window. The whole part of vLight.z is their number, the rest a seed. */
+float windowAt() {
+  float count = floor(vLight.z);
+  if (count < 1.0 || abs(vSide.y) > 0.5) return 0.0;
+  bool isEast = abs(vSide.x) > 0.5;
+  float along = ((isEast ? vAt.z : vAt.x) + 0.5) * 2.0;
+  float number = floor(along) + (isEast ? 2.0 : 0.0) + (vSide.x + vSide.z > 0.0 ? 4.0 : 0.0);
+  float seed = fract(vLight.z);
+  // 3 and 8 share no factor, so every window gets a place of its own.
+  if (mod(number * 3.0 + floor(seed * 8.0), 8.0) >= count) return 0.0;
+  if (fract(sin(seed * 129.898 + number * 78.233) * 43758.5453) >= lit) return 0.0;
+  return step(abs(fract(along) - 0.5), 0.2) * step(abs(vAt.y), 0.27);
 }
 
 void main() {
-  float solid = vState.x;
-  float glow = vState.y;
-  float heat = vState.z;
-  float reveal = vState.w;
-  float surface = vExtra.x;
-  float seed = vExtra.y;
-  float flash = vExtra.z;
-
-  if (vLocal.y > reveal + 0.001) discard;
-  float front = reveal < 0.995 ? smoothstep(0.14, 0.0, reveal - vLocal.y) : 0.0;
-
-  vec3 blend = smoothstep(vec3(0.0), fwidth(vCorner) * 1.5, vCorner);
+  vec3 blend = smoothstep(vec3(0.0), fwidth(vCorner) * 1.4, vCorner);
   float edge = 1.0 - min(blend.x, min(blend.y, blend.z));
-
-  vec3 base = mix(vColour, hot, clamp(heat, 0.0, 1.0));
-  float light = 0.52 + 0.46 * vNormalView.y - 0.24 * vNormalView.x;
-  float upward = step(0.7, vWorldNormal.y);
-
-  vec3 body;
-  if (surface > 3.5) {
-    body = base * (0.08 + 0.62 * light) + base * glow;
-  } else {
-    float rise = mix(0.55, 1.15, vLocal.y);
-    vec3 dark = vec3(0.010, 0.020, 0.052);
-    body = (dark + base * (0.035 + 0.11 * glow) * rise) * (0.3 + 1.15 * light);
-    body += base * upward * (0.015 + 0.1 * glow);
-  }
-
-  if (upward > 0.5) {
-    if (surface > 0.5 && surface < 1.5) {
-      // Circuit traces along the streets, with a slow signal on some of them.
-      vec2 cell = floor(vWorld.xz + 0.5);
-      vec2 at = abs(fract(vWorld.xz + 0.5) - 0.5);
-      float lane = min(at.x, at.y);
-      float trace = 1.0 - smoothstep(0.035, 0.065, lane);
-      float along = at.x < at.y ? vWorld.z : vWorld.x;
-      float id = hash2(at.x < at.y ? vec2(cell.x, 3.0) : vec2(7.0, cell.y));
-      float signal = smoothstep(0.93, 1.0, fract(along * 0.09 - time * 0.12 + id));
-      body += vColour * trace * (0.16 + 1.5 * signal * step(0.45, id));
-    } else if (surface > 1.5 && surface < 2.5) {
-      // Moss of small lights.
-      vec2 grid = vWorld.xz * 4.0;
-      float on = step(0.72, hash2(floor(grid) + 2.0));
-      float dotted = on * (1.0 - smoothstep(0.16, 0.3, length(fract(grid) - 0.5)));
-      float breathe = 0.6 + 0.4 * sin(time * 0.8 + hash2(floor(grid)) * 6.28);
-      body += vColour * dotted * 0.55 * breathe;
-    } else if (surface > 2.5 && surface < 3.5) {
-      float gap = cracks(vWorld.xz * 0.72 + seed);
-      float flow = 0.65 + 0.35 * sin(time * 0.9 - (vWorld.x + vWorld.z) * 0.9);
-      float lava = 1.0 - smoothstep(0.02, 0.11, gap);
-      float molten = clamp((surface - 2.6) / 0.4, 0.0, 1.0);
-      body = body * 0.62 + vec3(1.0, 0.34, 0.06) * lava * (0.3 + 1.4 * molten) * flow;
-    }
-  }
-
-  float line = surface > 3.5 ? 0.1 : 0.12 + 1.35 * glow;
-  vec3 lined = body + base * edge * line;
-  vec3 colour = lined;
-
-  if (solid < 0.999) {
-    float hatch = step(0.86, fract((vWorld.x + vWorld.y * 1.4 - vWorld.z) * 2.6 - time * 0.7));
-    vec3 frame = mix(base, vec3(1.0), 0.45);
-    float keep = max(edge, max(hatch * 0.32, front));
-    if (solid < 0.5 && keep < 0.2) discard;
-    colour = mix(frame * (edge * 0.8 + hatch * 0.16 + front * 1.3), lined, step(0.5, solid) * solid);
-  }
-
-  colour += base * heat * (0.08 + 0.18 * hash2(vec2(seed, floor(time * 15.0)))) * (0.35 + edge);
-  colour = mix(colour, mix(base, vec3(1.0), 0.5) * (0.95 + 1.2 * edge), clamp(flash, 0.0, 1.0));
-  gl_FragColor = vec4(colour, 1.0);
+  float shine = 0.5 + 0.5 * vNormalView.y - 0.3 * vNormalView.x;
+  // Streets between the columns lie in shadow, roofs in the light.
+  float open = smoothstep(-1.5, 3.5, vTall);
+  vec3 body = vColour * (0.06 + 0.72 * shine * mix(0.55, 1.0, open)) * mix(0.82, 1.06, vUp);
+  body = body * tint + vec3(0.004, 0.008, 0.022);
+  body = mix(body, vec3(1.0, 0.66, 0.28), windowAt());
+  vec3 lined = body + vColour * edge * (0.14 + 1.1 * vLight.x) + vColour * vLight.x * 0.3;
+  vec3 bright = mix(vColour, vec3(1.0), 0.55) * (0.8 + 0.5 * edge);
+  gl_FragColor = vec4(mix(lined, bright, clamp(vLight.y, 0.0, 1.0)), 1.0);
 }
 `;
 
@@ -234,53 +154,46 @@ function withCorners(source: BufferGeometry): BufferGeometry {
   return geometry;
 }
 
-const HOT = new Color(0xff2e88);
-
 /** Draws many blocks of one shape in a single call, refilled every frame. */
 export class BlockBatch {
   readonly mesh: InstancedMesh<BufferGeometry, ShaderMaterial>;
   private readonly colour: InstancedBufferAttribute;
-  private readonly state: InstancedBufferAttribute;
-  private readonly extra: InstancedBufferAttribute;
+  private readonly light: InstancedBufferAttribute;
   private readonly matrix = new Matrix4();
   private readonly place = new Vector3();
   private readonly rotation = new Quaternion();
   private readonly euler = new Euler();
   private readonly size = new Vector3();
   private readonly tint = new Color();
+  private readonly tintUniform = { value: new Vector3(1, 1, 1) };
+  private readonly litUniform = { value: 0 };
   private readonly capacity: number;
   private count = 0;
 
-  /**
-   * @param source - Geometry one unit across, centred on the origin.
-   * @param nearer - Depth to pull everything forward by, so nothing hides it.
-   */
-  constructor(source: BufferGeometry, capacity: number, nearer = 0) {
+  /** @param source - Geometry one unit across, centred on the origin. */
+  constructor(source: BufferGeometry, capacity: number) {
     this.capacity = capacity;
     const geometry = withCorners(source);
     this.colour = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-    this.state = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-    this.extra = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    this.light = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
     geometry.setAttribute("colour", this.colour);
-    geometry.setAttribute("state", this.state);
-    geometry.setAttribute("extra", this.extra);
+    geometry.setAttribute("light", this.light);
     const material = new ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { time: { value: 0 }, hot: { value: HOT }, nearer: { value: nearer } },
+      uniforms: { tint: this.tintUniform, lit: this.litUniform },
     });
     this.mesh = new InstancedMesh(geometry, material, capacity);
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    for (const attribute of [this.colour, this.state, this.extra]) {
-      attribute.setUsage(DynamicDrawUsage);
-    }
+    this.colour.setUsage(DynamicDrawUsage);
+    this.light.setUsage(DynamicDrawUsage);
   }
 
-  begin(time: number): void {
+  begin({ tint, lit }: Daylight): void {
     this.count = 0;
-    const uniform = this.mesh.material.uniforms["time"];
-    if (uniform !== undefined) uniform.value = time;
+    this.tintUniform.value.set(...tint);
+    this.litUniform.value = lit;
   }
 
   add(block: Block): void {
@@ -288,25 +201,18 @@ export class BlockBatch {
     const index = this.count;
     this.count += 1;
     this.place.set(block.x, block.y + block.height / 2, block.z);
-    this.euler.set(0, block.turn ?? 0, block.lean ?? 0, "YXZ");
+    this.euler.set(0, block.turn ?? 0, 0);
     this.rotation.setFromEuler(this.euler);
     this.size.set(block.width, block.height, block.depth);
     this.matrix.compose(this.place, this.rotation, this.size);
     this.mesh.setMatrixAt(index, this.matrix);
-    this.tint.setHex(block.colour);
+    this.tint.setHex(block.colour).multiplyScalar(block.shade ?? 1);
     this.colour.setXYZ(index, this.tint.r, this.tint.g, this.tint.b);
-    this.state.setXYZW(
+    this.light.setXYZ(
       index,
-      block.solid ?? 1,
-      block.glow ?? 0.3,
-      block.heat ?? 0,
-      block.reveal ?? 1,
-    );
-    this.extra.setXYZ(
-      index,
-      block.surface ?? Surface.crystal,
-      (block.seed ?? 0) % 97,
+      block.glow ?? 0,
       block.flash ?? 0,
+      (block.windows ?? 0) + Math.min(0.99, block.pattern ?? 0),
     );
   }
 
@@ -314,7 +220,6 @@ export class BlockBatch {
     this.mesh.count = this.count;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.colour.needsUpdate = true;
-    this.state.needsUpdate = true;
-    this.extra.needsUpdate = true;
+    this.light.needsUpdate = true;
   }
 }

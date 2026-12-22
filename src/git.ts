@@ -1,5 +1,10 @@
 import { execFile } from "node:child_process";
+import { availableParallelism } from "node:os";
+import path from "node:path";
 import process from "node:process";
+
+import { expressionOf, PATTERNS } from "./functions.js";
+import { endingsOf, type Language } from "./place.js";
 
 interface GitResult {
   readonly code: number;
@@ -41,7 +46,6 @@ function runGit(
         env: gitEnvironment(process.env),
         encoding: "utf8",
         maxBuffer: 512 * 1024 * 1024,
-        timeout: 60_000,
         windowsHide: true,
       },
       (error, out) => {
@@ -55,22 +59,15 @@ function runGit(
   });
 }
 
-const DIFF_SAFETY = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-relative"];
-
-function split(out: string): string[] {
-  return out.split("\0").filter((part) => part !== "");
-}
-
 /** A changed path with its amounts. `from` is its earlier name when it moved. */
 export interface Change {
   readonly file: string;
   readonly from: string | undefined;
-  /** Lines, or `null` where they were not counted. */
-  readonly added: number | null;
-  readonly removed: number | null;
+  readonly added: number;
+  readonly removed: number;
 }
 
-export interface OwnCommit {
+export interface Commit {
   /** Seconds since 1970. */
   readonly at: number;
   readonly changes: readonly Change[];
@@ -78,18 +75,13 @@ export interface OwnCommit {
 
 const COMMIT_MARK = "\u0001";
 
-/** Reads `--numstat -z`, or `--name-only -z`, whose paths come without amounts. */
-export function parseChanges(parts: readonly string[]): Change[] {
+/** Reads `--numstat -z`. */
+function parseChanges(parts: readonly string[]): Change[] {
   const changes: Change[] = [];
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index] ?? "";
     const amounts = /^(\d+|-)\t(\d+|-)\t/.exec(part);
-    if (amounts === null) {
-      if (part !== "") {
-        changes.push({ file: part, from: undefined, added: null, removed: null });
-      }
-      continue;
-    }
+    if (amounts === null) continue;
     // Binary files have "-" for both amounts.
     const added = Number(amounts[1]) || 0;
     const removed = Number(amounts[2]) || 0;
@@ -106,8 +98,8 @@ export function parseChanges(parts: readonly string[]): Change[] {
   return changes;
 }
 
-/** Oldest first. */
-export function parseLog(out: string): OwnCommit[] {
+/** Commits in the order Git gave them. */
+export function parseLog(out: string): Commit[] {
   const commits: { at: number; parts: string[] }[] = [];
   for (const raw of out.split("\0")) {
     const part = raw.startsWith("\n") ? raw.slice(1) : raw;
@@ -117,145 +109,164 @@ export function parseLog(out: string): OwnCommit[] {
       commits.at(-1)?.parts.push(part);
     }
   }
-  return commits
-    .map(({ at, parts }) => ({ at, changes: parseChanges(parts) }))
-    .sort((a, b) => a.at - b.at);
+  return commits.map(({ at, parts }) => ({ at, changes: parseChanges(parts) }));
 }
 
-async function logOwnCommits(
-  top: string,
-  form: readonly string[],
-): Promise<OwnCommit[] | undefined> {
-  const config = ["config", "-z", "--get-regexp", String.raw`^(user|author)\.email$`];
-  const { out: emails } = await runGit(top, config);
-  // Git compares the addresses itself, so nobody else's ever enters this process.
-  const authors = split(emails)
-    .map((entry) => entry.slice(entry.indexOf("\n") + 1).trim())
-    .filter((email) => email !== "")
-    .map((email) => `--author=<${email}>`);
-  if (authors.length === 0) return [];
+export class NotARepositoryError extends Error {
+  readonly code = "ERR_NOT_A_REPOSITORY" as const;
 
-  const { code, out } = await runGit(top, [
-    "log",
-    "-z",
-    ...form,
-    `--format=%x01%at`,
-    "--no-show-signature",
-    "--no-merges",
-    "--fixed-strings",
-    "--regexp-ignore-case",
-    ...DIFF_SAFETY,
-    ...new Set(authors),
-    "HEAD",
-    "--branches",
-    "--",
-  ]);
-  return code === 0 ? parseLog(out) : undefined;
+  constructor() {
+    super("No Git repository here. Run repoarium inside one, or name its folder.");
+    this.name = "NotARepositoryError";
+  }
 }
 
-/** Counting lines takes Git half a minute in a large history; naming files does not. */
-const PATHS = ["--name-only", "--no-renames"];
+export class NoHistoryError extends Error {
+  readonly code = "ERR_NO_HISTORY" as const;
 
-/** Your commits made since a time, with their amounts where Git can count them. */
-export async function readNewCommits(top: string, since: number): Promise<OwnCommit[]> {
-  const from = `--since=${String(Math.floor(since))}`;
-  return (
-    (await logOwnCommits(top, [from, "--numstat", "-M"])) ??
-    // A clone without file contents cannot count lines, but it knows the paths.
-    (await logOwnCommits(top, [from, ...PATHS])) ??
-    []
-  );
+  constructor() {
+    super("This repository has no commits yet.");
+    this.name = "NoHistoryError";
+  }
 }
 
-/** Whether a program named by a `filter` setting would run on a tracked file. */
-async function hasActiveFilter(top: string): Promise<boolean> {
-  const drivers = await runGit(top, [
-    "config",
-    "-z",
-    "--name-only",
-    "--get-regexp",
-    String.raw`^filter\..*\.(clean|process)$`,
-  ]);
-  // Exit code 1 is Git's way of saying that nothing matched.
-  if (drivers.code === 1) return false;
-  if (drivers.code !== 0) return true;
-  const names = new Set(
-    split(drivers.out).map((key) =>
-      key.slice(key.indexOf(".") + 1, key.lastIndexOf(".")),
-    ),
-  );
-  const tracked = await runGit(top, ["ls-files", "-z"]);
-  const attributes = await runGit(
-    top,
-    ["check-attr", "-z", "--stdin", "filter"],
-    tracked.out,
-  );
-  if (tracked.code !== 0 || attributes.code !== 0) return true;
-  // Path, attribute and value repeat.
-  return attributes.out
-    .split("\0")
-    .some((value, index) => index % 3 === 2 && names.has(value));
+export class HistoryIncompleteError extends Error {
+  readonly code = "ERR_HISTORY_INCOMPLETE" as const;
+
+  constructor() {
+    super("Git could not count the changes. A partial clone lacks what that needs.");
+    this.name = "HistoryIncompleteError";
+  }
 }
 
-/** Uncommitted work, or `undefined` where looking would run somebody's program. */
-export async function readPending(top: string): Promise<Change[] | undefined> {
-  if (await hasActiveFilter(top)) return undefined;
-  const [tracked, untracked] = await Promise.all([
-    runGit(top, [
-      "diff",
-      "HEAD",
-      "--numstat",
-      "-z",
-      "-M",
-      // Git would look into each submodule, under that submodule's own settings.
-      "--ignore-submodules=all",
-      ...DIFF_SAFETY,
-      "--",
-    ]),
-    runGit(top, ["ls-files", "-z", "--others", "--exclude-standard"]),
-  ]);
-  if (tracked.code !== 0 || untracked.code !== 0) return undefined;
-  return [
-    ...parseChanges(split(tracked.out)),
-    ...split(untracked.out).map((file) => ({
-      file,
-      from: undefined,
-      added: null,
-      removed: null,
-    })),
-  ];
-}
-
-export interface RepositoryPlace {
-  /** The checkout that this folder belongs to. */
+export interface Repository {
+  /** The checkout that the folder belongs to. */
   readonly top: string;
-  /** Shared by every worktree of one repository. */
-  readonly common: string;
+  readonly name: string;
+  /** Hashes, parents before children. */
+  readonly commits: readonly string[];
 }
 
-export async function findRepository(
-  folder: string,
-): Promise<RepositoryPlace | undefined> {
-  const { code, out } = await runGit(folder, [
+/** Finds the repository around a folder and lists its commits. */
+export async function openRepository(folder: string): Promise<Repository> {
+  const place = await runGit(folder, [
     "rev-parse",
     "--path-format=absolute",
     "--show-toplevel",
     "--git-common-dir",
   ]);
-  const [top, common] = out.split("\n");
-  if (code !== 0 || top === undefined || common === undefined) return undefined;
-  return { top, common };
+  const [top, common] = place.out.split("\n");
+  if (place.code !== 0 || top === undefined || common === undefined) {
+    throw new NotARepositoryError();
+  }
+  const list = await runGit(top, [
+    "rev-list",
+    "--no-merges",
+    "--topo-order",
+    "--reverse",
+    "HEAD",
+    "--",
+  ]);
+  const commits = list.out.split("\n").filter((hash) => hash !== "");
+  if (list.code !== 0 || commits.length === 0) throw new NoHistoryError();
+  // A worktree has a folder name of its own; the repository is the one it shares.
+  const isShared = path.basename(common) === ".git";
+  return { top, name: path.basename(isShared ? path.dirname(common) : top), commits };
 }
 
-export interface Repository {
-  readonly files: readonly string[];
-  readonly commits: readonly OwnCommit[];
+/**
+ * Counts the lines on which a function begins, per file of the last commit. Git
+ * searches and prints numbers only, so no code reaches this process.
+ *
+ * @param languages - Those that occur in the repository.
+ */
+export async function countFunctions(
+  { top }: Pick<Repository, "top">,
+  languages: ReadonlySet<Language>,
+): Promise<ReadonlyMap<string, number>> {
+  const counts = new Map<string, number>();
+  const count = async (pattern: (typeof PATTERNS)[number]): Promise<void> => {
+    const present = pattern.languages.filter((language) => languages.has(language));
+    if (present.length === 0) return;
+    const { out } = await runGit(top, [
+      "grep",
+      "--no-textconv",
+      "--no-recurse-submodules",
+      "--no-color",
+      "--full-name",
+      "-I",
+      "-z",
+      "-c",
+      "-E",
+      ...expressionOf(pattern),
+      "HEAD",
+      "--",
+      ...present.flatMap(endingsOf).map((ending) => `:(top,icase,glob)**/*.${ending}`),
+    ]);
+    for (const [, file, lines] of out.matchAll(/HEAD:([^\0]+)\0(\d+)\n/g)) {
+      counts.set(file ?? "", Number(lines));
+    }
+  };
+  // Git uses several cores for each of these by itself.
+  for (const pattern of PATTERNS) await count(pattern);
+  return counts;
 }
 
-/** Reads a repository, or gives `undefined` for one without a commit of yours. */
-export async function readRepository(top: string): Promise<Repository | undefined> {
-  const commits = await logOwnCommits(top, PATHS);
-  if (commits === undefined || commits.length === 0) return undefined;
-  const tree = await runGit(top, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
-  return { files: split(tree.out), commits };
+/** Most Git processes at a time. */
+const WORKERS = Math.min(8, Math.max(1, availableParallelism() - 1));
+/** Batches for each of them, so that one huge commit does not hold up the rest. */
+const SHARES = 6;
+
+/**
+ * Counts the lines of every commit, several batches side by side because Git uses
+ * one core for this.
+ *
+ * @param onProgress - Called with the share done, 0 to 1.
+ */
+export async function readCommits(
+  { top, commits }: Repository,
+  onProgress: (share: number) => void,
+): Promise<Commit[]> {
+  const batches: Commit[][] = [];
+  const size = Math.max(10, Math.ceil(commits.length / (WORKERS * SHARES)));
+  const count = Math.ceil(commits.length / size);
+  let next = 0;
+  let done = 0;
+  const work = async (): Promise<void> => {
+    while (next < count) {
+      const index = next;
+      next += 1;
+      const hashes = commits.slice(index * size, (index + 1) * size);
+      const { code, out } = await runGit(
+        top,
+        [
+          "-c",
+          "log.showRoot=true",
+          "log",
+          "--no-walk=unsorted",
+          "--stdin",
+          "-z",
+          "--numstat",
+          // Finding moves is also faster: a moved file needs no comparison.
+          "-M",
+          "--format=%x01%at",
+          "--no-show-signature",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-color",
+          "--no-relative",
+        ],
+        `${hashes.join("\n")}\n`,
+      );
+      if (code !== 0) {
+        next = count;
+        throw new HistoryIncompleteError();
+      }
+      batches[index] = parseLog(out);
+      done += 1;
+      onProgress(done / count);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(count, WORKERS) }, work));
+  return batches.flat();
 }

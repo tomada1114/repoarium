@@ -3,7 +3,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import type { Feed } from "./feed.js";
+import { HistoryIncompleteError, NoHistoryError, NotARepositoryError } from "./git.js";
+import type { Message } from "./report.js";
+import type { Source } from "./snapshot.js";
 
 /** The only address the server ever listens on. */
 export const LOOPBACK = "127.0.0.1";
@@ -81,18 +83,35 @@ function isSame(given: string, expected: string): boolean {
   return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
-/** One JSON document a line, for as long as the page stays open. */
-function stream(response: ServerResponse, feed: Pick<Feed, "subscribe">): void {
+/** What may be said about a failure; any other message may carry a path. */
+export function reasonOf(error: unknown): string {
+  return error instanceof NotARepositoryError ||
+    error instanceof NoHistoryError ||
+    error instanceof HistoryIncompleteError
+    ? error.message
+    : "Could not read this repository.";
+}
+
+/** One JSON document a line: progress, and then the history. */
+async function answer(response: ServerResponse, source: Source): Promise<void> {
   response.writeHead(200, {
     "content-type": "application/x-ndjson",
     "cross-origin-resource-policy": "same-origin",
     "x-content-type-options": "nosniff",
     "cache-control": "no-store",
   });
-  const leave = feed.subscribe((message) => {
+  const send = (message: Message): void => {
     response.write(`${JSON.stringify(message)}\n`);
-  });
-  response.once("close", leave);
+  };
+  try {
+    const history = await source.read((share) => {
+      send({ kind: "progress", share });
+    });
+    send({ kind: "history", history });
+  } catch (error) {
+    send({ kind: "failed", reason: reasonOf(error) });
+  }
+  response.end();
 }
 
 export interface RunningServer {
@@ -102,16 +121,16 @@ export interface RunningServer {
 }
 
 /**
- * Serves the page on the loopback address, and the world to whoever has the token.
+ * Serves the page on the loopback address, and the history to whoever has the token.
  *
  * @param webRoot - Folder holding the built page.
  * @param port - Port to use; `0` picks a free one.
- * @param feed - What the page shows.
+ * @param source - What the page shows.
  */
 export async function startServer(
   webRoot: string,
   port: number,
-  feed: Pick<Feed, "subscribe">,
+  source: Source,
 ): Promise<RunningServer> {
   const token = randomBytes(24).toString("base64url");
   const assets = loadAssets(webRoot);
@@ -135,11 +154,11 @@ export async function startServer(
       return;
     }
     const target = (request.url ?? "/").split("?", 1)[0] ?? "/";
-    if (target === "/world") {
+    if (target === "/history") {
       // Other programs and people on this computer can reach the port as well.
       if (!isSame(request.headers.authorization ?? "", `Bearer ${token}`)) reject(401);
       else if (request.method === "HEAD") reject(405);
-      else stream(response, feed);
+      else void answer(response, source);
       return;
     }
     const asset = assets.get(target);

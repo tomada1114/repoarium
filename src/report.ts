@@ -1,84 +1,37 @@
-import type { IslandKind } from "./place.js";
-import type { Act } from "./record.js";
+import type { Language, Role } from "./place.js";
 
-/** How much changed in one district. */
-export interface Touch {
-  readonly district: number;
-  readonly files: number;
-  /** Of those files, the ones none of your earlier commits had touched. */
-  readonly fresh: number;
-  /** Lines, or `null` where they were not counted: in all but the newest commits. */
-  readonly added: number | null;
-  readonly removed: number | null;
+/** A file without its name. */
+export interface FileReport {
+  /** Number of its top-level folder; files outside any folder share one. */
+  readonly folder: number;
+  readonly language: Language;
+  readonly role: Role;
+  /** Functions and methods in it now, counted by their looks; 0 once it is gone. */
+  readonly functions: number;
 }
+
+/** Index into `files`, lines added, lines removed. */
+export type ChangeReport = readonly [file: number, added: number, removed: number];
 
 export interface CommitReport {
-  /** Seconds since 1970, like every time in a report. */
+  /** Seconds since 1970. */
   readonly at: number;
-  readonly touches: readonly Touch[];
+  readonly changes: readonly ChangeReport[];
 }
 
-export interface IslandReport {
-  /** Fixes shape and place for as long as the repository stays in its folder. */
-  readonly seed: number;
+/** All the browser receives about a repository. Whatever is not listed stays behind. */
+export interface HistoryReport {
   readonly name: string;
-  readonly kind: IslandKind;
-  /** Files in each district; the last one is shared by all remaining folders. */
-  readonly districts: readonly number[];
-  /** Your own commits, oldest first. The island is born with the first. */
+  /** Fixes the island's details; the same for every clone of the repository. */
+  readonly seed: number;
+  /** In the order in which they first changed. */
+  readonly files: readonly FileReport[];
+  /** Oldest first. */
   readonly commits: readonly CommitReport[];
-  /** Uncommitted change; `null` before it is read, or where that is not safe. */
-  readonly pending: readonly Touch[] | null;
 }
 
-export interface CueReport {
-  readonly at: number;
-  readonly act: Act;
-  /** `null` when the work was not in one particular district. */
-  readonly district: number | null;
-}
-
-/** The time an agent spent on one reply; `to` is `null` while it is still running. */
-export interface ReplyReport {
-  readonly from: number;
-  readonly to: number | null;
-}
-
-export interface NavigatorReport {
-  /** Fixes head shape and colour for the whole session. */
-  readonly look: number;
-  /** Index into `islands`. */
-  readonly island: number;
-  /** A sub-agent. */
-  readonly small: boolean;
-  /** When it came to this island, or its oldest record that still counts. */
-  readonly since: number;
-  readonly lastAt: number;
-  readonly replies: readonly ReplyReport[];
-  readonly cues: readonly CueReport[];
-}
-
-/** The first thing the browser receives. Whatever is not listed here stays behind. */
-export interface Snapshot {
-  readonly at: number;
-  readonly islands: readonly IslandReport[];
-  readonly navigators: readonly NavigatorReport[];
-}
-
-/** What is new on an island that the browser already knows. */
-export interface IslandChange {
-  /** Index into `islands`. */
-  readonly island: number;
-  readonly commits: readonly CommitReport[];
-  readonly pending: readonly Touch[] | null;
-}
-
-/** Everything the browser receives after the snapshot. */
-export interface Update {
-  readonly at: number;
-  /** Islands to append; an index, once given, never changes. */
-  readonly islands: readonly IslandReport[];
-  readonly changes: readonly IslandChange[];
-  /** All navigators, replacing the ones before. */
-  readonly navigators: readonly NavigatorReport[];
-}
+/** One line of the answer to the page: how far reading is, and then how it ended. */
+export type Message =
+  | { readonly kind: "progress"; readonly share: number }
+  | { readonly kind: "history"; readonly history: HistoryReport }
+  | { readonly kind: "failed"; readonly reason: string };

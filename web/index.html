@@ -10,14 +10,20 @@
     <script type="module" src="./src/main.ts"></script>
   </head>
   <body>
-    <canvas id="world" aria-label="Floating islands, one for each repository"></canvas>
+    <canvas id="world" aria-label="The history of the repository as an island"></canvas>
     <canvas id="overlay" aria-hidden="true"></canvas>
-    <div id="names" aria-hidden="true"></div>
+    <header>
+      <h1 id="name"></h1>
+      <button id="back" type="button">← Whole island</button>
+    </header>
     <p id="status" role="status"></p>
-    <nav aria-label="World">
-      <button id="growth" type="button">Watch it grow</button>
-      <button id="live" type="button">Live</button>
-      <button id="turn" type="button">Turn</button>
+    <nav aria-label="Island">
+      <button id="replay" type="button">Replay</button>
+      <label
+        >Colours
+        <select id="palette"></select
+      ></label>
+      <label><input id="named" type="checkbox" /> Name in picture</label>
       <button id="video" type="button">Save video</button>
       <button id="image" type="button">Save image</button>
     </nav>

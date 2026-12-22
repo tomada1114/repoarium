@@ -1,72 +1,69 @@
-/** The kinds of island in requirements section 3.1; `grid` is every other language. */
-export type IslandKind =
-  | "circuit-city"
-  | "data-forest"
-  | "foundry"
-  | "crystal-garden"
-  | "orbital-port"
-  | "archive"
-  | "grid";
+/** Extensions, and a few whole file names, of each language that has its own colour. */
+const LANGUAGES = {
+  typescript: "ts tsx mts cts",
+  javascript: "js jsx mjs cjs",
+  python: "py pyi ipynb",
+  rust: "rs",
+  go: "go",
+  swift: "swift",
+  kotlin: "kt kts",
+  java: "java",
+  csharp: "cs",
+  cpp: "c h cc cpp cxx hpp hh m mm",
+  ruby: "rb rake gemfile rakefile",
+  php: "php",
+  dart: "dart",
+  shell: "sh bash zsh fish ps1 dockerfile makefile justfile",
+  css: "css scss sass less",
+  html: "html htm",
+  vue: "vue",
+  svelte: "svelte",
+  sql: "sql",
+  lua: "lua",
+  elixir: "ex exs",
+  haskell: "hs",
+  scala: "scala",
+  zig: "zig",
+  r: "r rmd",
+  markdown: "md mdx markdown",
+  data: "json jsonc json5 yaml yml toml csv xml",
+} as const;
 
-/** Extensions of one language are joined by `+`. */
-const LANGUAGES: Readonly<Record<Exclude<IslandKind, "archive">, string>> = {
-  "circuit-city": "ts+tsx+mts+cts+js+jsx+mjs+cjs+vue+svelte+astro",
-  "data-forest": "py+pyi+ipynb r+rmd",
-  foundry: "rs c+h+cc+cpp+cxx+hpp+hh",
-  "crystal-garden": "swift kt+kts dart",
-  "orbital-port": "go java cs",
-  grid: "rb php pl lua ex+exs erl hs ml scala clj zig nim jl gd",
-};
+export type Language = keyof typeof LANGUAGES | "other";
 
-interface Language {
-  readonly name: string;
-  readonly kind: IslandKind;
-}
-
-const BY_EXTENSION: ReadonlyMap<string, Language> = new Map(
-  Object.entries(LANGUAGES).flatMap(([kind, languages]) =>
-    languages
-      .split(" ")
-      .flatMap((name) =>
-        name
-          .split("+")
-          .map((extension) => [extension, { name, kind: kind as IslandKind }] as const),
-      ),
+const BY_ENDING: ReadonlyMap<string, Language> = new Map(
+  Object.entries(LANGUAGES).flatMap(([language, endings]) =>
+    endings.split(" ").map((ending) => [ending, language as Language] as const),
   ),
 );
 
-/** Code that accompanies a main language and only counts against prose. */
-const SUPPORT = new Set("sh bash zsh fish ps1 html css scss sql tf".split(" "));
-const PROSE = new Set(["md", "mdx", "markdown"]);
-
-function extensionOf(file: string): string {
-  const name = file.slice(file.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  return dot < 1 ? "" : name.slice(dot + 1).toLowerCase();
+/** The language of a file, going by its name alone. */
+export function languageOf(file: string): Language {
+  const name = file.slice(file.lastIndexOf("/") + 1).toLowerCase();
+  return BY_ENDING.get(name.slice(name.lastIndexOf(".") + 1)) ?? "other";
 }
 
-/** The kind of island its files make: prose only when it outnumbers all code. */
-export function kindOf(files: readonly string[]): IslandKind {
-  const counts = new Map<Language["name"], { kind: IslandKind; files: number }>();
-  let prose = 0;
-  let code = 0;
-  for (const file of files) {
-    // `.github/`, `.agents/` and the like say how it is made, not what it is.
-    if (/(?:^|\/)\.[^/]+\//.test(file)) continue;
-    const extension = extensionOf(file);
-    if (PROSE.has(extension)) prose += 1;
-    if (SUPPORT.has(extension)) code += 1;
-    const language = BY_EXTENSION.get(extension);
-    if (language === undefined) continue;
-    code += 1;
-    const { name, kind } = language;
-    counts.set(name, { kind, files: (counts.get(name)?.files ?? 0) + 1 });
-  }
-  if (prose > code) return "archive";
-  const [first] = [...counts].sort(
-    ([a, one], [b, other]) => other.files - one.files || (a < b ? -1 : 1),
-  );
-  return first?.[1].kind ?? "grid";
+/** Endings, and a few whole names, of the files in a language. */
+export function endingsOf(language: Language): readonly string[] {
+  return language === "other" ? [] : LANGUAGES[language].split(" ");
+}
+
+/** What a file is for. */
+export type Role = "code" | "test" | "docs" | "settings";
+
+/** The role of a file, going by its path alone. */
+export function roleOf(file: string): Role {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  const language = languageOf(file);
+  if (language === "markdown") return "docs";
+  const isTest =
+    /(?:^|\/)(?:tests?|__tests__|specs?|e2e|\w+Tests)\//.test(file) ||
+    /[._-](?:test|spec)\.\w+$|^test_.*\.py$|[a-z]Tests?\.\w+$/.test(name);
+  if (isTest) return "test";
+  if (/(?:^|\/)docs?\//i.test(file)) return "docs";
+  const isSetting =
+    language === "data" || name.startsWith(".") || /\.config\.\w+$/.test(name);
+  return isSetting ? "settings" : "code";
 }
 
 const LOCKFILES = new Set([
@@ -109,43 +106,4 @@ export function isUnwritten(file: string): boolean {
     parts.some((part) => UNWRITTEN_FOLDERS.has(part)) ||
     /\.min\.(?:js|css)$|\.(?:generated|g)\.[a-z]+$|\.pb\.[a-z]+$|\.map$/.test(name)
   );
-}
-
-/** The most districts an island has, the shared one included. */
-export const MAX_DISTRICTS = 12;
-
-export interface DistrictPlan {
-  /** Files in each district. The last district is the shared one, even when empty. */
-  readonly sizes: readonly number[];
-  /** District of a path inside the repository, written with `/`. */
-  readonly of: (file: string) => number;
-}
-
-/** Turns top-level folders into numbered districts, so that no name has to leave. */
-export function planDistricts(files: readonly string[]): DistrictPlan {
-  const folders = new Map<string, number>();
-  for (const file of files) {
-    const slash = file.indexOf("/");
-    if (slash < 1) continue;
-    const folder = file.slice(0, slash);
-    folders.set(folder, (folders.get(folder) ?? 0) + 1);
-  }
-  const byName = (a: string, b: string): number => (a < b ? -1 : 1);
-  // Numbered by name, so that a district keeps its number while its size changes.
-  const chosen = [...folders]
-    .sort((a, b) => b[1] - a[1] || byName(a[0], b[0]))
-    .slice(0, MAX_DISTRICTS - 1)
-    .sort((a, b) => byName(a[0], b[0]));
-  const numbers = new Map(chosen.map(([folder], index) => [folder, index]));
-  const named = chosen.map(([, count]) => count);
-  const shared = files.length - named.reduce((sum, count) => sum + count, 0);
-  return {
-    sizes: [...named, shared],
-    of: (file) => {
-      const slash = file.indexOf("/");
-      return (
-        (slash < 1 ? undefined : numbers.get(file.slice(0, slash))) ?? named.length
-      );
-    },
-  };
 }

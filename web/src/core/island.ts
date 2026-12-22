@@ -1,289 +1,272 @@
-import type { IslandKind } from "../../../src/place.js";
-import { createRandom, hash, type Random } from "./maths.js";
+import type { HistoryReport } from "../../../src/report.js";
+import type { Language, Role } from "../../../src/place.js";
+import {
+  layGround,
+  outerRadius,
+  scatter,
+  shapeLand,
+  type Land,
+  type Square,
+} from "./land.js";
+import { clamp01, hash, lerp } from "./maths.js";
+import { traitsOf, type Traits } from "./traits.js";
 
-export const KIND_COLOURS: Readonly<Record<IslandKind, number>> = {
-  "circuit-city": 0x38d6ff,
-  "data-forest": 0x4dffa6,
-  foundry: 0xff8a3d,
-  "crystal-garden": 0xff7ac6,
-  "orbital-port": 0x8c8cff,
-  archive: 0xffe08a,
-  grid: 0x8fa3c8,
-};
-
-export interface Tile {
+/** One square of ground, and the files whose changes pile up on it. */
+export interface Plot {
   readonly x: number;
   readonly z: number;
-  /** Height of the walkable surface. */
-  readonly top: number;
+  /** 0 in the middle of the island, 1 at its coast. */
+  readonly reach: number;
   /** How far the rock below reaches down. */
   readonly depth: number;
-  /** 0 for the first tile to appear, 1 for the last. */
-  readonly order: number;
-  readonly rim: boolean;
+  readonly seed: number;
+  readonly language: Language;
+  /** What most of the work here was for; it decides the shape of the building. */
+  readonly role: Role;
+  readonly functions: number;
+  /** Height of the land it stands on, and the summit whose day raised it, or -1. */
+  readonly ground: number;
+  readonly summit: number;
 }
 
-/** A place one file can grow a structure on. */
-export interface Slot {
-  readonly x: number;
-  readonly z: number;
-  readonly top: number;
-  readonly tile: number;
-  readonly district: number;
-  readonly seed: number;
-}
+/** A square without files. */
+export type Bare = Pick<Plot, "x" | "z" | "depth" | "ground" | "summit">;
 
 export interface Island {
-  readonly kind: IslandKind;
-  readonly name: string;
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
+  readonly traits: Traits;
+  readonly tops: readonly Bare[];
+  readonly lava: readonly Bare[];
+  readonly ledges: readonly Bare[];
+  /** Each from its source to the coast. */
+  readonly streams: readonly (readonly Bare[])[];
   readonly radius: number;
-  readonly tiles: readonly Tile[];
-  readonly slots: readonly Slot[];
+  /** 0 for a handful of lines, 1 for ten million: the same ruler for everybody. */
+  readonly level: number;
+  readonly plots: readonly Plot[];
+  /** The plots of each file; a file larger than its share has several. */
+  readonly plotsOf: readonly (readonly number[])[];
 }
 
-export interface IslandPlan {
-  readonly kind: IslandKind;
-  readonly name: string;
-  readonly seed: number;
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  /** Files in each district; without them, an island of full size in five parts. */
-  readonly districts?: readonly number[];
-}
+const SECTORS = 12;
 
-const REACH = 7;
-const FULL: readonly number[] = [1, 1, 1, 1, 1];
-
-/** Land area follows the logarithm of the number of files. */
-function scaleOf(districts: readonly number[] | undefined): number {
-  if (districts === undefined) return 1;
-  const files = districts.reduce((sum, count) => sum + count, 0);
-  return Math.min(1.15, Math.max(0.5, Math.sqrt(Math.log2(files + 2) / 12)));
-}
-
-interface Shape {
-  /** Distance from the centre as a share of the coast, or above 1 for water. */
-  readonly distance: (x: number, z: number) => number;
-  readonly top: (x: number, z: number, distance: number) => number;
-  readonly depth: (distance: number, noise: number) => number;
-  readonly spacing: number;
-  readonly aligned: boolean;
-}
-
-function cityShape(): Shape {
-  return {
-    // Three overlapping blocks: a stepped, right-angled coast.
-    distance: (x, z) =>
-      Math.min(
-        Math.max(Math.abs(x) / 6, Math.abs(z) / 4),
-        Math.max(Math.abs(x) / 4, Math.abs(z) / 6),
-        Math.max(Math.abs(x - 2) / 3, Math.abs(z + 3) / 3) * 1.01,
-      ),
-    top: () => 0,
-    // Flat plates hang below instead of rock; see drawIsland.
-    depth: () => 0.45,
-    spacing: 2,
-    aligned: true,
-  };
-}
-
-function forestShape(seed: number): Shape {
-  const phase = hash(seed) * 6.28;
-  return {
-    distance: (x, z) => {
-      const angle = Math.atan2(z, x);
-      const coast =
-        5.7 + 0.8 * Math.sin(angle * 2 + phase) + 0.5 * Math.sin(angle * 3 - phase);
-      return Math.hypot(x, z) / coast;
-    },
-    top: (_x, _z, distance) => (distance < 0.38 ? 0.9 : distance < 0.7 ? 0.45 : 0),
-    depth: (distance, noise) => 0.9 + (1 - distance) * 3.2 + noise * 0.8,
-    spacing: 1.75,
-    aligned: false,
-  };
-}
-
-function foundryShape(seed: number): Shape {
-  return {
-    distance: (x, z) => {
-      const crack =
-        Math.abs(x * 0.55 - z * 0.85 + 1.4) < 0.55 ||
-        Math.abs(x * 0.9 + z * 0.5 - 1.2) < 0.5;
-      const jag = hash(seed + x * 31, z * 17) * 0.28;
-      return crack ? 2 : Math.hypot(x * 0.92, z) / 6.4 + (jag > 0.2 ? 0.2 : 0);
-    },
-    top: (x, z) =>
-      0.38 * Math.floor(hash(Math.floor((x + 9) / 3), Math.floor((z + 9) / 3)) * 3),
-    depth: (distance, noise) => 0.8 + (1 - distance) * 4.4 + noise * 2.2,
-    spacing: 1.7,
-    aligned: false,
-  };
-}
-
-/** Six petals around a raised middle. */
-function gardenShape(seed: number): Shape {
-  const phase = hash(seed) * 6.28;
-  return {
-    distance: (x, z) =>
-      Math.hypot(x, z) / (5.1 + 1.3 * Math.cos(Math.atan2(z, x) * 6 + phase)),
-    top: (x, z) => Math.max(0, 1.2 - Math.floor(Math.hypot(x, z) / 1.8) * 0.4),
-    depth: (distance, noise) => 0.5 + (1 - distance) * 5.5 * (0.4 + noise * 0.6),
-    spacing: 1.75,
-    aligned: false,
-  };
-}
-
-/** A wide ring around open space, and a pad in the middle. */
-function portShape(): Shape {
-  return {
-    distance: (x, z) => {
-      const out = Math.hypot(x, z);
-      if (out < 1.7) return out / 6.6;
-      return out < 3.2 && Math.min(Math.abs(x), Math.abs(z)) > 0.6 ? 2 : out / 6.6;
-    },
-    top: () => 0,
-    depth: (distance) => (distance > 0.85 ? 0.9 : 0.4),
-    spacing: 2.2,
-    aligned: false,
-  };
-}
-
-/** Long terraces, each a step higher than the one in front. */
-function archiveShape(): Shape {
-  return {
-    distance: (x, z) => Math.max(Math.abs(x) / 6.4, Math.abs(z) / 4.2),
-    top: (_x, z) => 0.55 * (2 - Math.floor((z + 4.5) / 3)),
-    depth: () => 1.1,
-    spacing: 2,
-    aligned: true,
-  };
-}
-
-function gridShape(): Shape {
-  return {
-    distance: (x, z) => Math.max(Math.abs(x), Math.abs(z)) / 5,
-    top: () => 0,
-    depth: () => 0.6,
-    spacing: 2,
-    aligned: true,
-  };
-}
-
-function shapeOf(kind: IslandKind, seed: number): Shape {
-  switch (kind) {
-    case "circuit-city":
-      return cityShape();
-    case "data-forest":
-      return forestShape(seed);
-    case "foundry":
-      return foundryShape(seed);
-    case "crystal-garden":
-      return gardenShape(seed);
-    case "orbital-port":
-      return portShape();
-    case "archive":
-      return archiveShape();
-    case "grid":
-      return gridShape();
+/** How busy each twelfth of the history was, 0 to 1. */
+function rhythm(history: HistoryReport): number[] {
+  const busy = Array.from({ length: SECTORS }, () => 0);
+  const first = history.commits[0]?.at ?? 0;
+  const span = (history.commits.at(-1)?.at ?? 0) - first + 1;
+  for (const { at } of history.commits) {
+    const sector = Math.floor(((at - first) / span) * SECTORS);
+    busy[sector] = (busy[sector] ?? 0) + 1;
   }
+  const most = Math.max(1, ...busy);
+  return busy.map((count) => Math.sqrt(count / most));
 }
 
-function buildTiles(shape: Shape, seed: number, scale: number): Tile[] {
-  const found: { x: number; z: number; distance: number; rank: number }[] = [];
-  const reach = Math.ceil(REACH * scale);
-  for (let x = -reach; x <= reach; x += 1) {
-    for (let z = -reach; z <= reach; z += 1) {
-      const distance = shape.distance(x / scale, z / scale);
-      if (distance > 1) continue;
-      const rank = distance + hash(seed + x * 13, z * 7) * 0.18;
-      found.push({ x, z, distance, rank });
+/** Shares out `count` places by weight, at least one each while they last. */
+export function shareOut(weights: readonly number[], count: number): number[] {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (total <= 0) return weights.map(() => 0);
+  const free = Math.max(0, count - weights.length);
+  let given = 0;
+  let passed = 0;
+  // Rounding the running total, so that the parts always add up to `count`.
+  return weights.map((weight, index) => {
+    passed += weight;
+    const until = Math.min(count, index + 1) + Math.round((passed / total) * free);
+    const mine = until - given;
+    given = until;
+    return mine;
+  });
+}
+
+const FOLDERS = 11;
+
+/** Files of each slice of the island: the most changed folders, and one for the rest. */
+function sliceFiles(history: HistoryReport, volumes: readonly number[]): number[][] {
+  const folders = new Map<number, { files: number[]; volume: number }>();
+  for (const [index, { folder }] of history.files.entries()) {
+    const slice = folders.get(folder) ?? { files: [], volume: 0 };
+    slice.files.push(index);
+    slice.volume += volumes[index] ?? 0;
+    folders.set(folder, slice);
+  }
+  const ranked = [...folders].sort((a, b) => b[1].volume - a[1].volume || a[0] - b[0]);
+  const own = ranked.slice(0, FOLDERS).sort((a, b) => a[0] - b[0]);
+  const rest = ranked.slice(FOLDERS).flatMap(([, { files }]) => files);
+  const slices = own.map(([, { files }]) => files);
+  if (rest.length > 0) slices.push(rest.sort((a, b) => a - b));
+  return slices;
+}
+
+/** Lines added and removed count the same. */
+export function volumesOf(history: HistoryReport): number[] {
+  const volumes = history.files.map(() => 0);
+  for (const { changes } of history.commits) {
+    for (const [file, added, removed] of changes) {
+      volumes[file] = (volumes[file] ?? 0) + added + removed;
     }
   }
-  found.sort((a, b) => a.rank - b.rank);
-  const land = new Set(found.map(({ x, z }) => `${String(x)},${String(z)}`));
-  return found.map(({ x, z, distance }, index) => ({
-    x,
-    z,
-    top: shape.top(x / scale, z / scale, distance),
-    depth: shape.depth(distance, hash(seed + x * 5, z * 11)),
-    order: index / Math.max(1, found.length - 1),
-    rim: [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ].some(([dx = 0, dz = 0]) => !land.has(`${String(x + dx)},${String(z + dz)}`)),
-  }));
+  return volumes;
 }
 
-/** Districts are slices around the centre, wider where there are more files. */
-function createDistricts(files: readonly number[]): (x: number, z: number) => number {
-  const widths = files.map((count) => Math.log2(count + 1));
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  return (x, z) => {
-    let rest = (Math.atan2(z, x) / (Math.PI * 2) + 0.5) * total;
-    const found = widths.findIndex((width) => {
-      rest -= width;
-      return rest < 0;
-    });
-    return found < 0
-      ? Math.max(
-          0,
-          widths.findLastIndex((width) => width > 0),
-        )
-      : found;
-  };
-}
-
-function buildSlots(
-  tiles: readonly Tile[],
-  shape: Shape,
-  random: Random,
-  districtAt: (x: number, z: number) => number,
-): Slot[] {
-  const slots: Slot[] = [];
-  for (const [index, tile] of tiles.entries()) {
-    if (shape.aligned && (tile.x % 2 !== 0 || tile.z % 2 !== 0)) continue;
-    const clear = slots.every(
-      (slot) => Math.hypot(slot.x - tile.x, slot.z - tile.z) >= shape.spacing,
-    );
-    if (!clear) continue;
-    slots.push({
-      x: tile.x,
-      z: tile.z,
-      top: tile.top,
-      tile: index,
-      district: districtAt(tile.x, tile.z),
-      seed: Math.floor(random() * 1e6),
-    });
+/** The kind that most of the lines in some files belong to. */
+function mostChanged<T>(
+  volumes: readonly number[],
+  files: readonly number[],
+  kindOf: (file: number) => T | undefined,
+): T | undefined {
+  const sums = new Map<T, number>();
+  for (const file of files) {
+    const kind = kindOf(file);
+    if (kind === undefined) continue;
+    sums.set(kind, (sums.get(kind) ?? 0) + (volumes[file] ?? 0));
   }
-  return slots;
+  return [...sums].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-export type { IslandKind };
+/** Functions on each plot; those of a file with several plots are dealt out. */
+function shareFunctions(
+  { files }: HistoryReport,
+  plotsOf: readonly (readonly number[])[],
+  count: number,
+): number[] {
+  const shares = Array.from({ length: count }, () => 0);
+  for (const [file, { functions }] of files.entries()) {
+    const mine = plotsOf[file] ?? [];
+    for (const [place, plot] of mine.entries()) {
+      const until = Math.floor(((place + 1) * functions) / mine.length);
+      const before = Math.floor((place * functions) / mine.length);
+      shares[plot] = (shares[plot] ?? 0) + until - before;
+    }
+  }
+  return shares;
+}
 
-/** The same plan always gives the same island. */
-export function buildIsland(plan: IslandPlan): Island {
-  const shape = shapeOf(plan.kind, plan.seed);
-  const scale = scaleOf(plan.districts);
-  const tiles = buildTiles(shape, plan.seed, scale);
+const weigh = (
+  slices: readonly (readonly number[])[],
+  volumes: readonly number[],
+): number[] =>
+  slices.map((files) =>
+    Math.sqrt(files.reduce((sum, file) => sum + (volumes[file] ?? 0), 0)),
+  );
+
+/** One land with a sector for each folder, or an islet for each of them. */
+function layLands(
+  history: HistoryReport,
+  volumes: readonly number[],
+  radius: number,
+  traits: Traits,
+): { readonly land: Land; readonly slices: readonly (readonly number[])[] }[] {
+  const { seed } = history;
+  const slices = sliceFiles(history, volumes);
+  if (!traits.isScattered) {
+    const flat = layGround(outerRadius(traits, radius), rhythm(history), seed);
+    return [{ land: shapeLand(flat, [0, 0], radius, 0, traits, seed), slices }];
+  }
+  // The steps around the islets need room as well.
+  const area = Math.PI * (radius * (traits.rhythm === "steady" ? 0.88 : 1)) ** 2;
+  const weights = weigh(slices, volumes);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const radii = weights.map((weight) =>
+    Math.max(1.1, Math.sqrt(((weight / total) * area) / Math.PI)),
+  );
+  const middles = scatter(
+    radii.map((own) => outerRadius(traits, own)),
+    seed,
+  );
+  const ranks = [...radii.keys()].sort((a, b) => (radii[b] ?? 0) - (radii[a] ?? 0));
+  return ranks.map((index, rank) => {
+    const own = radii[index] ?? 1;
+    const flat = layGround(
+      outerRadius(traits, own),
+      Array.from({ length: SECTORS }, () => 0.6),
+      seed + index,
+    );
+    const middle = middles[index] ?? [0, 0];
+    return {
+      land: shapeLand(flat, middle, own, rank, traits, seed + index),
+      slices: [slices[index] ?? []],
+    };
+  });
+}
+
+/** Lays out the finished island. The same history always gives the same one. */
+export function planIsland(history: HistoryReport): Island {
+  const volumes = volumesOf(history);
+  const total = volumes.reduce((sum, volume) => sum + volume, 0);
+  const level = clamp01(Math.log10(total + 1) / 7);
+  const radius = lerp(1.2, 13, level ** 2.4);
+  const traits = traitsOf(history, radius >= 4);
+
+  const lands = layLands(history, volumes, radius, traits);
+  const plots: Plot[] = [];
+  const plotsOf: number[][] = history.files.map(() => []);
+  const depthOf = (land: Land, { x, z, reach }: Square): number => {
+    const noise = hash(history.seed + x * 5, z * 11);
+    return 0.5 + (1 - reach) * land.radius * 0.62 * (0.7 + 0.5 * noise) + noise;
+  };
+  for (const { land, slices } of lands) {
+    // On a very small island there is no room to tell folders apart.
+    const own =
+      slices.length > land.squares.length
+        ? [slices.flat().sort((a, b) => a - b)]
+        : slices;
+    const ground = [...land.squares].sort(
+      (a, b) => a.angle - b.angle || a.reach - b.reach,
+    );
+    let taken = 0;
+    const counts = shareOut(weigh(own, volumes), ground.length);
+    for (const [index, count] of counts.entries()) {
+      const files = own[index] ?? [];
+      const squares = ground
+        .slice(taken, taken + count)
+        .sort((a, b) => a.reach - b.reach || a.angle - b.angle);
+      taken += count;
+      for (const [place, square] of squares.entries()) {
+        // The oldest files are in the middle, as `files` is in order of appearance.
+        const from = Math.floor((place * files.length) / count);
+        const to = Math.max(from + 1, Math.floor(((place + 1) * files.length) / count));
+        const mine = files.slice(from, to);
+        for (const file of mine) plotsOf[file]?.push(plots.length);
+        plots.push({
+          x: square.x,
+          z: square.z,
+          reach: square.reach,
+          ground: square.ground,
+          summit: square.summit,
+          depth: depthOf(land, square),
+          seed: Math.floor(hash(square.x * 7 + history.seed, square.z * 13) * 1e6),
+          language:
+            mostChanged(volumes, mine, (file) => history.files[file]?.language) ??
+            "other",
+          role:
+            mostChanged(volumes, mine, (file) => history.files[file]?.role) ?? "code",
+          functions: 0,
+        });
+      }
+    }
+  }
+  const bare = (land: Land, square: Square): Bare => ({
+    x: square.x,
+    z: square.z,
+    ground: square.ground,
+    summit: square.summit,
+    depth: depthOf(land, square),
+  });
+  const functions = shareFunctions(history, plotsOf, plots.length);
   return {
-    kind: plan.kind,
-    name: plan.name,
-    x: plan.x,
-    y: plan.y,
-    z: plan.z,
-    radius: REACH * scale,
-    tiles,
-    slots: buildSlots(
-      tiles,
-      shape,
-      createRandom(plan.seed),
-      createDistricts(plan.districts ?? FULL),
+    traits,
+    tops: lands.flatMap(({ land }) => land.tops.map((square) => bare(land, square))),
+    lava: lands.flatMap(({ land }) => land.lava.map((square) => bare(land, square))),
+    ledges: lands.flatMap(({ land }) =>
+      land.ledges.map((square) => bare(land, square)),
     ),
+    streams: lands.flatMap(({ land }) =>
+      land.streams.map((course) => course.map((square) => bare(land, square))),
+    ),
+    radius,
+    level,
+    plots: plots.map((plot, index) => ({ ...plot, functions: functions[index] ?? 0 })),
+    plotsOf,
   };
 }

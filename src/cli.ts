@@ -2,24 +2,21 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { Feed, type Source } from "./feed.js";
-import { FolderError } from "./locate.js";
-import { World } from "./observe.js";
-import { startServer, type RunningServer } from "./server.js";
+import { openRepository } from "./git.js";
+import { reasonOf, startServer, type RunningServer } from "./server.js";
+import { createSource, type Source } from "./snapshot.js";
 
-export const USAGE = `Usage: repoarium [folder...] [options]
-       repoarium inspect [folder...]
+export const USAGE = `Usage: repoarium [folder] [options]
+       repoarium inspect [folder]
 
-Opens a cyberspace in your browser in which every repository you work in with
-Claude Code or Codex is an island. It reads Git and the session files of both;
-it writes nothing and sends nothing. The repositories inside each folder given
-are added.
+Opens your browser and plays the whole history of a Git repository as an island
+that grows. The repository is the one around the current folder, or around the
+folder given. It reads Git only; it writes nothing and sends nothing.
 
 Commands:
   inspect          Print, as JSON, everything the page receives.
@@ -33,10 +30,10 @@ Options:
 export type Command =
   | { readonly kind: "help" }
   | { readonly kind: "invalid"; readonly reason: string }
-  | { readonly kind: "inspect"; readonly folders: readonly string[] }
+  | { readonly kind: "inspect"; readonly folder: string }
   | {
       readonly kind: "serve";
-      readonly folders: readonly string[];
+      readonly folder: string;
       readonly port: number;
       readonly open: boolean;
     };
@@ -55,22 +52,22 @@ export function parseCommand(argv: readonly string[]): Command {
       allowPositionals: true,
     });
     if (values.help === true) return { kind: "help" };
-    if (positionals[0] === "inspect") {
+    const isInspect = positionals[0] === "inspect";
+    const [folder = ".", ...others] = isInspect ? positionals.slice(1) : positionals;
+    if (others.length > 0) {
+      return { kind: "invalid", reason: "Only one folder can be shown." };
+    }
+    if (isInspect) {
       if (values.port !== undefined || values["no-open"] !== undefined) {
-        return { kind: "invalid", reason: "inspect takes folders only." };
+        return { kind: "invalid", reason: "inspect takes a folder only." };
       }
-      return { kind: "inspect", folders: positionals.slice(1) };
+      return { kind: "inspect", folder };
     }
     const port = Number(values.port ?? "0");
     if (!/^\d+$/.test(values.port ?? "0") || port > 65_535) {
       return { kind: "invalid", reason: "--port must be a whole number up to 65535." };
     }
-    return {
-      kind: "serve",
-      folders: positionals,
-      port,
-      open: values["no-open"] !== true,
-    };
+    return { kind: "serve", folder, port, open: values["no-open"] !== true };
   } catch {
     return { kind: "invalid", reason: "Unknown or incomplete option." };
   }
@@ -106,22 +103,15 @@ export interface Host {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
   readonly open: (url: string) => void;
-  readonly look: (folders: readonly string[]) => Promise<Source>;
-  /** Seconds since 1970. */
-  readonly clock: () => number;
+  /** Rejects when the folder has no history to show. */
+  readonly look: (folder: string) => Promise<Source>;
 }
 
-/** Where each agent keeps its files, which both let the user move. */
-export function agentHomes(
-  env: NodeJS.ProcessEnv,
-  home: string,
-): { readonly claudeHome: string; readonly codexHome: string } {
-  const orElse = (value: string | undefined, name: string): string =>
-    value === undefined || value === "" ? path.join(home, name) : value;
-  return {
-    claudeHome: orElse(env["CLAUDE_CONFIG_DIR"], ".claude"),
-    codexHome: orElse(env["CODEX_HOME"], ".codex"),
-  };
+/** Finds the repository now, and reads it whenever the page asks. */
+export async function lookAt(folder: string): Promise<Source> {
+  const open = () => openRepository(path.resolve(folder));
+  await open();
+  return createSource(open);
 }
 
 export interface Outcome {
@@ -140,23 +130,20 @@ export async function run(argv: readonly string[], host: Host): Promise<Outcome>
     host.err(`${command.reason} Run repoarium --help for usage.\n`);
     return { exitCode: 2 };
   }
-  let world: Source;
+  let source: Source;
   try {
-    world = await host.look(command.folders);
-    if (command.kind === "inspect") await world.look(host.clock());
+    source = await host.look(command.folder);
+    if (command.kind === "inspect") {
+      const history = await source.read(() => undefined);
+      host.out(`${JSON.stringify(history)}\n`);
+      return { exitCode: 0 };
+    }
   } catch (error) {
-    // Any other error may carry a path or a piece of a record in its message.
-    const known = error instanceof FolderError;
-    host.err(`${known ? error.message : "Could not read this computer."}\n`);
+    host.err(`${reasonOf(error)}\n`);
     return { exitCode: 1 };
   }
-  if (command.kind === "inspect") {
-    host.out(`${JSON.stringify(world.snapshot(), null, 2)}\n`);
-    return { exitCode: 0 };
-  }
   try {
-    const feed = new Feed(world, host.clock);
-    const running = await startServer(host.webRoot, command.port, feed);
+    const running = await startServer(host.webRoot, command.port, source);
     host.out(`repoarium  ${running.url}  (Ctrl+C to stop)\n`);
     if (command.open) host.open(running.url);
     return { exitCode: 0, running };
@@ -171,7 +158,6 @@ if (
   entry !== undefined &&
   canonicalize(entry) === canonicalize(fileURLToPath(import.meta.url))
 ) {
-  const clock = (): number => Math.floor(Date.now() / 1000);
   const { exitCode } = await run(process.argv.slice(2), {
     webRoot: fileURLToPath(new URL("web", import.meta.url)),
     out: (text) => process.stdout.write(text),
@@ -179,13 +165,7 @@ if (
     open: (url) => {
       launch(...openerFor(process.platform, url));
     },
-    look: (folders) =>
-      World.open({
-        ...agentHomes(process.env, homedir()),
-        folders,
-        now: clock(),
-      }),
-    clock,
+    look: lookAt,
   });
   process.exitCode = exitCode;
 }

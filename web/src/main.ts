@@ -1,31 +1,21 @@
-import type { Snapshot, Update } from "../../src/report.js";
-import { growthScript, LIVE_LOOP, liveScript, trialScript } from "./core/demo.js";
-import { createRandom, lerp, smooth } from "./core/maths.js";
-import { closeUpAt, isStill, Present } from "./core/present.js";
-import {
-  cameraState,
-  navigatorState,
-  type CameraState,
-  type Script,
-} from "./core/world.js";
+import type { HistoryReport, Message } from "../../src/report.js";
+import { PALETTES, type Palette } from "./core/colours.js";
+import { demoHistory } from "./core/demo.js";
+import { cameraAt, planGrowth, type CameraState, type Growth } from "./core/growth.js";
+import { lerp, smooth } from "./core/maths.js";
+import { occasionOf } from "./core/occasion.js";
+import { drawCard } from "./view/card.js";
 import { Stage } from "./view/stage.js";
-import { drawTitle } from "./view/title.js";
-import { encodeImage, encodeVideo } from "./view/video.js";
+import { encodeImage, encodeVideo, type Film } from "./view/video.js";
 
-/** `now` is this computer; the others are made up. */
-type Mode = "now" | "growth" | "live" | "trial";
-
-const NAMES_SHOWN_FOR = 10;
-/** Seconds the picture stays behind, so that a report arrives before its moment. */
-const DELAY = 3;
-const FRAME = 1 / 30;
-/** Milliseconds between two looks at whether a still world moves again. */
-const STILL_PAUSE = 250;
-const TURN_SECONDS = 0.7;
-const ISLAND_HALF = 8;
-const CLOSE_HALF = 4.6;
-const TRIALS = 10;
-const NOTICE_WITHIN = 30;
+/** Seconds a move of the camera takes. */
+const MOVE = 0.7;
+/** Share of the whole view that is left after moving in. */
+const CLOSE = 0.36;
+/** Pixels that a laptop on battery still draws 60 times a second. */
+const FAST_PIXELS = 3_200_000;
+/** Pointer travel, in pixels, from which a press is a drag and not a click. */
+const DRAG = 5;
 
 function element<T extends HTMLElement>(id: string, type: new () => T): T {
   const found = document.getElementById(id);
@@ -35,320 +25,186 @@ function element<T extends HTMLElement>(id: string, type: new () => T): T {
 
 const world = element("world", HTMLCanvasElement);
 const overlay = element("overlay", HTMLCanvasElement);
-const names = element("names", HTMLDivElement);
 const status = element("status", HTMLParagraphElement);
+const heading = element("name", HTMLHeadingElement);
+const palette = element("palette", HTMLSelectElement);
+const named = element("named", HTMLInputElement);
 const overlayContext = overlay.getContext("2d");
 
 const query = new URLSearchParams(location.search);
-const frozenAt = query.has("at") ? Number(query.get("at")) : undefined;
+/** `?at=` holds the film at one moment, for looking at it closely. */
+const heldAt = query.has("at") ? Number(query.get("at")) : undefined;
+/** `?when=2026-04-03T18:00` shows the film as it would be at another time. */
+const openedAt = query.has("when") ? new Date(query.get("when") ?? "") : new Date();
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Seconds on a clock that never jumps. */
 const now = (): number => performance.now() / 1000;
 
+/** What the user has chosen to look at, on top of where the film ends. */
 interface View {
-  readonly island: number | undefined;
-  readonly close: boolean;
-  /** Quarter turns from the default angle. */
-  readonly turns: number;
+  /** Degrees from the film's last angle. */
+  readonly turn: number;
+  /** The place moved in to. */
+  readonly close: { readonly x: number; readonly z: number } | undefined;
 }
 
-const OVERVIEW: View = { island: undefined, close: false, turns: 0 };
+const WHOLE: View = { turn: 0, close: undefined };
 
 class Page {
-  private mode: Mode;
-  private script: Script;
-  private stage: Stage;
-  private startedAt = now();
-  private view = OVERVIEW;
-  private from: CameraState;
+  private readonly stage = new Stage(world);
+  private name = "";
+  private growth: Growth | undefined;
+  private startedAt = 0;
+  private view = WHOLE;
+  private from: CameraState | undefined;
   private movedAt = -Infinity;
-  private namesUntil = 0;
-  private labels: HTMLSpanElement[] = [];
-  private present: Present | undefined;
-  private epoch = 0;
-  private closeUp: number | undefined;
-  private touchedAt = -Infinity;
   private isDirty = true;
-  private trial: { readonly starts: readonly number[]; readonly noticed: number[] };
 
-  constructor(mode: Mode) {
-    this.trial = { starts: trialStarts(), noticed: [] };
-    this.mode = mode;
-    this.script = this.scriptFor(mode);
-    this.stage = new Stage(world, this.script);
-    this.from = this.target();
-    this.enter(mode, false);
+  constructor() {
+    this.stage.occasion = occasionOf(openedAt.getMonth(), openedAt.getHours());
   }
 
-  private scriptFor(mode: Mode): Script {
-    switch (mode) {
-      case "now":
-        return this.present?.script() ?? EMPTY;
-      case "growth":
-        return growthScript();
-      case "live":
-        return liveScript();
-      case "trial":
-        return trialScript(this.trial.starts);
+  /** @param at - The end of "this week", in seconds since 1970. */
+  open(history: HistoryReport, at = openedAt.getTime() / 1000): void {
+    const growth = planGrowth(history, at);
+    this.name = history.name;
+    heading.textContent = history.name;
+    if (growth.added + growth.removed === 0) {
+      status.textContent = "There are no changed lines to show in this repository.";
+      return;
     }
+    status.textContent = "";
+    this.growth = growth;
+    this.startedAt = calm ? -Infinity : now();
+    this.redraw();
   }
 
-  enter(mode: Mode, rebuild = true): void {
-    this.mode = mode;
-    if (rebuild) {
-      if (mode === "trial") this.trial = { starts: trialStarts(), noticed: [] };
-      this.script = this.scriptFor(mode);
-      this.stage.setScript(this.script);
-    }
+  replay(): void {
+    this.view = WHOLE;
+    this.from = undefined;
     this.startedAt = now();
-    this.view = OVERVIEW;
-    this.from = this.target();
-    this.movedAt = -Infinity;
-    document.body.dataset["mode"] = mode;
-    this.labels = this.script.islands.map(({ name }) => {
-      const label = document.createElement("span");
-      label.textContent = name;
-      return label;
-    });
-    names.replaceChildren(...this.labels);
-    this.touch();
-    status.textContent =
-      mode === "trial"
-        ? "Leave this window at the edge of your view and do something else. " +
-          "Press Space or click here the moment someone starts working."
-        : "";
+    status.textContent = "";
+    this.redraw();
   }
 
-  /** Somebody is looking: names appear, and the camera is theirs for a while. */
-  touch(): void {
-    this.namesUntil = now() + NAMES_SHOWN_FOR;
-    this.touchedAt = now();
+  redraw(): void {
     this.isDirty = true;
   }
 
-  /** The world of this computer, as the command first saw it. */
-  open(snapshot: Snapshot): void {
-    this.present = new Present(snapshot);
-    this.epoch = snapshot.at;
-    this.enter("now");
-  }
-
-  update(update: Update): void {
-    if (this.present === undefined || this.mode !== "now") return;
-    const count = this.script.islands.length;
-    this.present.apply(update, this.time());
-    this.script = this.present.script();
-    this.stage.setScript(this.script);
-    for (const { name } of this.script.islands.slice(count)) this.addLabel(name);
-    this.isDirty = true;
-  }
-
-  private addLabel(name: string): void {
-    const label = document.createElement("span");
-    label.textContent = name;
-    this.labels.push(label);
-    names.append(label);
-  }
-
-  isReal(): boolean {
-    return this.mode === "now";
-  }
-
-  /** Whether the next picture would be the same as the one on screen. */
-  isStill(): boolean {
-    return (
-      this.mode === "now" &&
-      !this.isDirty &&
-      now() > this.namesUntil + 1 &&
-      now() > this.movedAt + 2 &&
-      isStill(this.script, this.time())
-    );
-  }
-
-  private time(): number {
-    if (this.mode === "now") return Date.now() / 1000 - this.epoch - DELAY;
-    if (frozenAt !== undefined) return frozenAt;
-    const elapsed = now() - this.startedAt;
-    if (this.mode === "live") return elapsed % LIVE_LOOP;
-    if (this.mode === "growth") return Math.min(elapsed, this.script.duration);
-    return elapsed;
-  }
-
-  private target(): CameraState {
-    const base = cameraState(this.script.camera, 0);
-    const island =
-      this.view.island === undefined
-        ? undefined
-        : this.script.islands[this.view.island];
-    const turn = base.turn + this.view.turns * 90;
-    if (island === undefined) return { ...base, turn };
+  film(): Film | undefined {
+    if (this.growth === undefined) return undefined;
     return {
-      x: island.x,
-      y: island.y + 0.6,
-      z: island.z,
-      half: this.view.close ? CLOSE_HALF : ISLAND_HALF,
-      turn,
+      growth: this.growth,
+      palette: this.stage.palette,
+      occasion: this.stage.occasion,
+      name: named.checked ? this.name : undefined,
     };
   }
 
-  private camera(t: number): CameraState {
-    if (this.mode === "growth") return cameraState(this.script.camera, t);
-    const to = this.target();
-    const moved = calm ? 1 : smooth(this.movedAt, this.movedAt + TURN_SECONDS, now());
+  paint(chosen: Palette): void {
+    this.stage.palette = chosen;
+    this.redraw();
+  }
+
+  private time(growth: Growth): number {
+    return Math.min(heldAt ?? now() - this.startedAt, growth.duration);
+  }
+
+  private isOver(): boolean {
+    return this.growth !== undefined && this.time(this.growth) >= this.growth.duration;
+  }
+
+  private target(growth: Growth): CameraState {
+    const whole = cameraAt(growth, growth.duration);
+    const turn = whole.turn + this.view.turn;
+    const { close } = this.view;
+    if (close === undefined) return { ...whole, turn };
+    return { ...close, y: growth.height * 0.35, half: whole.half * CLOSE, turn };
+  }
+
+  private camera(growth: Growth, t: number): CameraState {
+    if (t < growth.duration) return cameraAt(growth, t);
+    const to = this.target(growth);
+    const { from } = this;
+    if (from === undefined || calm) return to;
+    const moved = smooth(this.movedAt, this.movedAt + MOVE, now());
     return {
-      x: lerp(this.from.x, to.x, moved),
-      y: lerp(this.from.y, to.y, moved),
-      z: lerp(this.from.z, to.z, moved),
-      half: lerp(this.from.half, to.half, moved),
-      turn: lerp(this.from.turn, to.turn, moved),
+      x: lerp(from.x, to.x, moved),
+      y: lerp(from.y, to.y, moved),
+      z: lerp(from.z, to.z, moved),
+      half: lerp(from.half, to.half, moved),
+      turn: lerp(from.turn, to.turn, moved),
     };
   }
 
   private look(view: View): void {
-    if (this.mode === "growth") return;
-    this.from = this.camera(this.time());
+    if (this.growth === undefined || !this.isOver()) return;
+    this.from = this.camera(this.growth, this.growth.duration);
     this.view = view;
     this.movedAt = now();
   }
 
-  /** Moves in for a commit, and out again, unless somebody is using the camera. */
-  private direct(t: number): void {
-    if (this.mode !== "now" || calm) return;
-    const isFree = now() > this.touchedAt + 30;
-    const wanted = isFree ? closeUpAt(this.script, t) : undefined;
-    if (wanted === this.closeUp) return;
-    const mine = this.view.island === this.closeUp;
-    this.closeUp = wanted;
-    if (wanted !== undefined) this.look({ ...this.view, island: wanted, close: false });
-    else if (mine) this.look({ ...this.view, island: undefined });
+  /** Turns with the pointer, without easing. */
+  drag(degrees: number): void {
+    if (!this.isOver()) return;
+    this.view = { ...this.view, turn: this.view.turn + degrees };
+    this.from = undefined;
+    this.redraw();
   }
 
-  turn(quarter: number): void {
-    this.look({ ...this.view, turns: this.view.turns + quarter });
+  turn(degrees: number): void {
+    this.look({ ...this.view, turn: this.view.turn + degrees });
   }
 
   back(): void {
-    this.look(
-      this.view.close
-        ? { ...this.view, close: false }
-        : { ...this.view, island: undefined },
-    );
+    if (this.view.close !== undefined) this.look({ ...this.view, close: undefined });
   }
 
   click(x: number, y: number): void {
-    if (this.mode === "trial") {
-      this.notice();
-      return;
-    }
-    this.closeUp = undefined;
-    const island = this.stage.islandAt(x, y);
-    if (island === undefined) this.back();
-    else this.look({ ...this.view, island, close: this.view.island === island });
-  }
-
-  /** Records that the viewer saw somebody start to work. */
-  notice(): void {
-    if (this.mode !== "trial") return;
-    const t = this.time();
-    const index = this.trial.starts.findLastIndex((start) => start <= t);
-    if (index < 0 || this.trial.noticed[index] !== undefined) return;
-    this.trial.noticed[index] = t - (this.trial.starts[index] ?? t);
-    status.textContent = `${String(index + 1)} of ${String(TRIALS)}: noticed.`;
-  }
-
-  private reportTrial(t: number): void {
-    const last = this.trial.starts.at(-1) ?? 0;
-    if (this.mode !== "trial" || t < last + NOTICE_WITHIN) return;
-    const seconds = this.trial.starts.map((_, index) => this.trial.noticed[index]);
-    const missed = seconds.filter((s) => s === undefined || s > NOTICE_WITHIN).length;
-    status.textContent =
-      `Missed ${String(missed)} of ${String(TRIALS)} (more than 3 fails). ` +
-      `Seconds: ${seconds.map((s) => s?.toFixed(1) ?? "–").join(", ")}`;
+    if (this.growth === undefined) return;
+    const at = this.stage.groundAt(x, y);
+    // The coast reaches a little beyond the radius.
+    const isLand = Math.hypot(at.x, at.z) < this.growth.island.radius * 1.15 + 1;
+    if (isLand) this.look({ ...this.view, close: at });
+    else this.back();
   }
 
   resize(): void {
-    this.isDirty = true;
-    this.stage.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2));
-    overlay.width = innerWidth * Math.min(devicePixelRatio, 2);
-    overlay.height = innerHeight * Math.min(devicePixelRatio, 2);
+    const pixels = Math.min(devicePixelRatio, 2);
+    const affordable = Math.sqrt(FAST_PIXELS / (innerWidth * innerHeight));
+    const ratio = Math.min(pixels, Math.max(1, affordable));
+    this.stage.resize(innerWidth, innerHeight, ratio);
+    overlay.width = innerWidth * pixels;
+    overlay.height = innerHeight * pixels;
+    this.redraw();
   }
 
+  /** Draws the next picture, unless it would be the same as the last. */
   frame(): void {
-    const t = this.time();
-    this.isDirty = false;
-    this.direct(t);
-    this.stage.render(t, this.camera(t));
+    const isMoving = now() < this.movedAt + MOVE + 0.1;
+    const isPlaying =
+      this.growth !== undefined && heldAt === undefined && !this.isOver();
+    if (!this.isDirty && !isMoving && !isPlaying) return;
+    this.isDirty = isPlaying;
+    const { growth } = this;
+    if (growth === undefined) {
+      this.stage.render(undefined, 0, { x: 0, y: 0, z: 0, half: 8, turn: 45 });
+      return;
+    }
+    const t = this.time(growth);
+    this.stage.render(growth, t, this.camera(growth, t));
     if (overlayContext !== null) {
-      drawTitle(
-        overlayContext,
-        this.mode === "growth" ? t : 0,
-        overlay.width,
-        overlay.height,
-      );
+      drawCard(overlayContext, growth, t, overlay.width, overlay.height, {
+        palette: this.stage.palette,
+        name: named.checked ? this.name : undefined,
+      });
     }
-    this.reportTrial(t);
-    // The made-up day starts over behind a short blink.
-    world.style.opacity =
-      this.mode === "live" && frozenAt === undefined
-        ? String(Math.min(1, t / 0.5, (LIVE_LOOP - t) / 0.5))
-        : "1";
-    this.placeNames();
-    this.sayWhoWorks(t);
-    document.body.dataset["ready"] = "true";
+    const isClose = this.view.close !== undefined;
+    overlay.hidden = isClose;
+    document.body.dataset["close"] = String(isClose);
+    document.body.dataset["state"] = this.isOver() ? "done" : "playing";
   }
-
-  /** The one line of text in the world. */
-  private sayWhoWorks(t: number): void {
-    if (this.mode !== "now") return;
-    status.dataset["visible"] = String(now() < this.namesUntil);
-    if (this.script.islands.length === 0) return;
-    const busy = new Set<string>();
-    for (const navigator of this.script.navigators) {
-      const island = this.script.islands[navigator.island];
-      if (island === undefined) continue;
-      const state = navigatorState(island, navigator, t);
-      if (state !== undefined && state.condition !== "resting") busy.add(island.name);
-    }
-    const line = busy.size === 0 ? "All quiet" : `Working on ${[...busy].join(", ")}`;
-    if (status.textContent !== line) status.textContent = line;
-  }
-
-  private placeNames(): void {
-    const visible =
-      (this.mode === "live" || this.mode === "now") && now() < this.namesUntil;
-    names.dataset["visible"] = String(visible);
-    for (const [index, label] of this.labels.entries()) {
-      const island = this.script.islands[index];
-      if (island === undefined) continue;
-      const at = this.stage.project(island.x, island.y - 4.5, island.z);
-      label.style.transform = `translate(${String(at.x)}px, ${String(at.y)}px) translate(-50%, 0)`;
-    }
-  }
-}
-
-const EMPTY: Script = {
-  duration: Infinity,
-  islands: [],
-  births: [],
-  commits: [],
-  overcharges: [],
-  navigators: [],
-  camera: [{ at: 0, x: 0, y: 1.6, z: 0, half: 16, turn: 45 }],
-  finale: Infinity,
-};
-
-/** Ten moments that nobody can guess. */
-function trialStarts(): number[] {
-  const random = createRandom(Math.floor(Math.random() * 1e9));
-  const starts: number[] = [];
-  let at = 5;
-  for (let index = 0; index < TRIALS; index += 1) {
-    at += 10 + random() * 35;
-    starts.push(at);
-    at += NOTICE_WITHIN;
-  }
-  return starts;
 }
 
 function save(blob: Blob, name: string): void {
@@ -362,14 +218,17 @@ function save(blob: Blob, name: string): void {
   }, 60_000);
 }
 
-async function exportWith(
+async function saveWith(
   button: HTMLButtonElement,
-  work: () => Promise<void>,
+  file: string,
+  encode: (film: Film) => Promise<Blob>,
 ): Promise<void> {
+  const film = page.film();
+  if (film === undefined) return;
   const label = button.textContent;
   button.disabled = true;
   try {
-    await work();
+    save(await encode(film), file);
     status.textContent = "Saved to your downloads.";
   } catch {
     status.textContent = "This browser could not encode it. Try a recent Chrome.";
@@ -379,110 +238,117 @@ async function exportWith(
   }
 }
 
-function initialMode(): Mode {
-  const asked = query.get("mode");
-  if (asked === "growth" || asked === "live" || asked === "trial") return asked;
-  return "now";
+const percent = (share: number): string => `${String(Math.round(share * 100))}%`;
+
+function receive(message: Message): void {
+  if (message.kind === "history") page.open(message.history);
+  else if (message.kind === "failed") status.textContent = message.reason;
+  else status.textContent = `Reading the history… ${percent(message.share)}`;
 }
 
-/** Reads one JSON document a line until the command stops. */
-async function follow(token: string): Promise<void> {
-  const response = await fetch("/world", {
+/** Reads one message a line until the history has arrived. */
+async function readHistory(token: string): Promise<void> {
+  const response = await fetch("/history", {
     headers: { authorization: `Bearer ${token}` },
   });
-  if (!response.ok || response.body === null) throw new Error("No world here.");
+  if (!response.ok || response.body === null) throw new Error("No history here.");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
-  let isOpen = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return;
     const lines = (text + value).split("\n");
     text = lines.pop() ?? "";
-    for (const line of lines) {
-      if (isOpen) page.update(JSON.parse(line) as Update);
-      else page.open(JSON.parse(line) as Snapshot);
-      isOpen = true;
-    }
+    for (const line of lines) receive(JSON.parse(line) as Message);
   }
 }
 
-async function showThisComputer(): Promise<void> {
+async function start(): Promise<void> {
+  if (query.has("demo")) {
+    const history = demoHistory(Number(query.get("demo")) || 120);
+    page.open(history, history.commits.at(-1)?.at);
+    return;
+  }
   const token = location.hash.slice(1);
   if (token === "") {
     status.textContent = "Open the address that repoarium printed in the terminal.";
     return;
   }
+  status.textContent = "Reading the history…";
   try {
-    await follow(token);
+    await readHistory(token);
   } catch {
-    // Said below: either way there is nothing more to come.
+    status.textContent =
+      "repoarium has stopped. Run it again and open the new address.";
   }
-  document.body.dataset["over"] = "true";
-  status.textContent = "repoarium has stopped. Run it again and open the new address.";
 }
 
-const page = new Page(initialMode());
+const page = new Page();
 page.resize();
 
+for (const name of PALETTES) {
+  palette.append(new Option(name.charAt(0).toUpperCase() + name.slice(1), name));
+}
+palette.addEventListener("change", () => {
+  page.paint(PALETTES[palette.selectedIndex] ?? "languages");
+});
+named.addEventListener("change", () => {
+  page.redraw();
+});
 addEventListener("resize", () => {
   page.resize();
 });
-world.addEventListener("pointermove", () => {
-  page.touch();
+
+let pressed: { readonly x: number; readonly y: number; last: number } | undefined;
+let isDrag = false;
+world.addEventListener("pointerdown", (event) => {
+  world.setPointerCapture(event.pointerId);
+  pressed = { x: event.clientX, y: event.clientY, last: event.clientX };
+  isDrag = false;
 });
-world.addEventListener("click", (event) => {
-  page.click(event.clientX, event.clientY);
+world.addEventListener("pointermove", (event) => {
+  if (pressed === undefined) return;
+  isDrag ||= Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > DRAG;
+  if (!isDrag) return;
+  page.drag((pressed.last - event.clientX) * 0.35);
+  pressed.last = event.clientX;
+});
+world.addEventListener("pointerup", (event) => {
+  if (pressed !== undefined && !isDrag) page.click(event.clientX, event.clientY);
+  pressed = undefined;
+});
+world.addEventListener("pointercancel", () => {
+  pressed = undefined;
 });
 addEventListener("keydown", (event) => {
-  page.touch();
   if (event.key === "Escape") page.back();
-  if (event.key === "ArrowLeft") page.turn(-1);
-  if (event.key === "ArrowRight") page.turn(1);
-  if (event.key === " " && !(event.target instanceof HTMLButtonElement)) page.notice();
+  if (event.target instanceof HTMLSelectElement) return;
+  if (event.key === "ArrowLeft") page.turn(-45);
+  if (event.key === "ArrowRight") page.turn(45);
 });
 
-const onClick = (id: string, action: (button: HTMLButtonElement) => void): void => {
-  const button = element(id, HTMLButtonElement);
-  button.addEventListener("click", () => {
-    action(button);
-  });
-};
-onClick("growth", () => {
-  page.enter("growth");
+element("back", HTMLButtonElement).addEventListener("click", () => {
+  page.back();
 });
-onClick("live", () => {
-  page.enter("live");
+element("replay", HTMLButtonElement).addEventListener("click", () => {
+  page.replay();
 });
-onClick("turn", () => {
-  page.turn(1);
+const video = element("video", HTMLButtonElement);
+video.addEventListener("click", () => {
+  void saveWith(video, "repoarium.mp4", (film) =>
+    encodeVideo(film, (share) => {
+      video.textContent = percent(share);
+    }),
+  );
 });
-onClick("video", (button) => {
-  void exportWith(button, async () => {
-    const video = await encodeVideo(growthScript(), (share) => {
-      button.textContent = `${String(Math.round(share * 100))}%`;
-    });
-    save(video, "repoarium.mp4");
-  });
-});
-onClick("image", (button) => {
-  void exportWith(button, async () => {
-    save(await encodeImage(growthScript(), 20), "repoarium.png");
-  });
+const image = element("image", HTMLButtonElement);
+image.addEventListener("click", () => {
+  void saveWith(image, "repoarium.png", encodeImage);
 });
 
-let drawnAt = -Infinity;
 const loop = (): void => {
-  if (page.isStill()) {
-    setTimeout(loop, STILL_PAUSE);
-    return;
-  }
-  // A demo is judged and recorded at full speed; the real world runs all day.
-  if (!page.isReal() || now() - drawnAt > FRAME * 0.9) {
-    drawnAt = now();
-    page.frame();
-  }
-  if (frozenAt === undefined || page.isReal()) requestAnimationFrame(loop);
+  page.frame();
+  requestAnimationFrame(loop);
 };
 loop();
-if (page.isReal()) void showThisComputer();
+void start();

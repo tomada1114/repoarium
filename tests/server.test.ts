@@ -3,10 +3,12 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Feed } from "../src/feed.js";
+import { HistoryIncompleteError } from "../src/git.js";
+import type { HistoryReport } from "../src/report.js";
 import { startServer, type RunningServer } from "../src/server.js";
+import type { Source } from "../src/snapshot.js";
 
 let root: string;
 let running: RunningServer | undefined;
@@ -55,28 +57,31 @@ function ask(
   });
 }
 
-const snapshot = { at: 1, islands: [], navigators: [] };
-const leave = vi.fn();
-const feed: Pick<Feed, "subscribe"> = {
-  subscribe: (send) => {
-    send(snapshot);
-    return leave;
+const history: HistoryReport = { name: "x", seed: 1, files: [], commits: [] };
+const source: Source = {
+  read: (onProgress) => {
+    onProgress(0.5);
+    return Promise.resolve(history);
   },
 };
 
+const bearer = (): Record<string, string> => ({
+  authorization: `Bearer ${new URL(running?.url ?? "").hash.slice(1)}`,
+});
+
 describe("startServer", () => {
   it("serves the page and its assets from the loopback address", async () => {
-    running = await startServer(path.join(root, "web"), 0, feed);
+    running = await startServer(path.join(root, "web"), 0, source);
     expect(running.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#[\w-]{32}$/);
 
-    const page = await ask("/?mode=live");
+    const page = await ask("/?at=3");
     expect(page).toMatchObject({ status: 200, body: "<p>page</p>" });
     expect(page.headers["content-security-policy"]).toContain("default-src 'none'");
     expect((await ask("/assets/a.js")).headers["content-type"]).toMatch(/javascript/);
   });
 
   it("answers HEAD without a body", async () => {
-    running = await startServer(path.join(root, "web"), 0, feed);
+    running = await startServer(path.join(root, "web"), 0, source);
     expect(await ask("/", { method: "HEAD" })).toMatchObject({ status: 200, body: "" });
   });
 
@@ -88,57 +93,59 @@ describe("startServer", () => {
     ["another origin", "/", { headers: { origin: "https://evil.example" } }, 403],
     ["a write", "/", { method: "POST" }, 405],
   ])("refuses %s", async (_label, target, options, status) => {
-    running = await startServer(path.join(root, "web"), 0, feed);
+    running = await startServer(path.join(root, "web"), 0, source);
     expect((await ask(target, options)).status).toBe(status);
   });
 
-  it("streams the world to the holder of the token until the page closes", async () => {
-    running = await startServer(path.join(root, "web"), 0, feed);
-    const { origin, hash } = new URL(running.url);
-    const page = new AbortController();
-    const response = await fetch(`${origin}/world`, {
-      headers: { authorization: `Bearer ${hash.slice(1)}` },
-      signal: page.signal,
-    });
-    expect(response.headers.get("access-control-allow-origin")).toBeNull();
-    const first = await response.body?.getReader().read();
-    expect(JSON.parse(new TextDecoder().decode(first?.value))).toEqual(snapshot);
-    expect(leave).not.toHaveBeenCalled();
-    page.abort();
-    await vi.waitFor(() => {
-      expect(leave).toHaveBeenCalledOnce();
-    });
+  it("sends progress and then the history to the holder of the token", async () => {
+    running = await startServer(path.join(root, "web"), 0, source);
+    const reply = await ask("/history", { headers: bearer() });
+    expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
+    const lines = reply.body.trim().split("\n");
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      { kind: "progress", share: 0.5 },
+      { kind: "history", history },
+    ]);
+  });
+
+  it.each([
+    ["a known failure", new HistoryIncompleteError(), "partial clone"],
+    ["anything else", new Error("/private/path"), "Could not read"],
+  ])("explains %s without repeating a path", async (_label, error, expected) => {
+    const failing: Source = { read: () => Promise.reject(error) };
+    running = await startServer(path.join(root, "web"), 0, failing);
+    const { body } = await ask("/history", { headers: bearer() });
+    expect(JSON.parse(body)).toMatchObject({ kind: "failed" });
+    expect(body).toContain(expected);
+    expect(body).not.toContain("/private");
   });
 
   it.each([
     ["no token", {}],
     ["a wrong token", { authorization: `Bearer ${"x".repeat(32)}` }],
-  ])("keeps the world from a request with %s", async (_label, headers) => {
-    running = await startServer(path.join(root, "web"), 0, feed);
-    expect(await ask("/world", { headers })).toMatchObject({ status: 401, body: "" });
+  ])("keeps the history from a request with %s", async (_label, headers) => {
+    running = await startServer(path.join(root, "web"), 0, source);
+    expect(await ask("/history", { headers })).toMatchObject({ status: 401, body: "" });
   });
 
   it("makes a new token at each start", async () => {
-    running = await startServer(path.join(root, "web"), 0, feed);
-    const second = await startServer(path.join(root, "web"), 0, feed);
+    running = await startServer(path.join(root, "web"), 0, source);
+    const second = await startServer(path.join(root, "web"), 0, source);
     second.server.close();
     expect(new URL(second.url).hash).not.toBe(new URL(running.url).hash);
   });
 
   it.each([["missing"], ["web/assets"]])("reports a page missing at %s", async (at) => {
-    await expect(startServer(path.join(root, at), 0, feed)).rejects.toMatchObject({
+    await expect(startServer(path.join(root, at), 0, source)).rejects.toMatchObject({
       code: "ERR_PAGE_MISSING",
     });
   });
 
   it("reports a port that is taken", async () => {
-    running = await startServer(path.join(root, "web"), 0, feed);
+    running = await startServer(path.join(root, "web"), 0, source);
     const port = Number(new URL(running.url).port);
-    await expect(startServer(path.join(root, "web"), port, feed)).rejects.toMatchObject(
-      {
-        code: "ERR_LISTEN",
-        port,
-      },
-    );
+    await expect(
+      startServer(path.join(root, "web"), port, source),
+    ).rejects.toMatchObject({ code: "ERR_LISTEN", port });
   });
 });

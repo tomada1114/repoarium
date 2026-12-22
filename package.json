@@ -1,11 +1,10 @@
 {
   "name": "repoarium",
   "version": "0.0.0",
-  "description": "Every repository you work in, as an island growing in one cyberspace.",
+  "description": "Watch the whole history of a Git repository grow into a small world in a glass.",
   "keywords": [
-    "claude-code",
-    "codex",
     "git",
+    "git-history",
     "visualization",
     "threejs"
   ],

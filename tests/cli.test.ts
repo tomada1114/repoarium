@@ -5,40 +5,43 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { agentHomes, launch, openerFor, parseCommand, run, USAGE } from "../src/cli.js";
-import { FolderError } from "../src/locate.js";
+import { launch, openerFor, parseCommand, run, USAGE } from "../src/cli.js";
+import { NotARepositoryError } from "../src/git.js";
+import type { HistoryReport } from "../src/report.js";
 
 describe("parseCommand", () => {
   it.each([["--help"], ["-h"]])("shows help on %s", (flag) => {
     expect(parseCommand([flag])).toEqual({ kind: "help" });
   });
 
-  it("serves on a free port and opens the browser by default", () => {
+  it("shows the current folder on a free port and opens the browser by default", () => {
     expect(parseCommand([])).toEqual({
       kind: "serve",
-      folders: [],
+      folder: ".",
       port: 0,
       open: true,
     });
   });
 
-  it("takes a port and leaves the browser alone when asked", () => {
-    expect(parseCommand(["a", "--port", "4000", "--no-open", "b"])).toEqual({
+  it("takes a folder and a port, and leaves the browser alone when asked", () => {
+    expect(parseCommand(["--port", "4000", "--no-open", "../b"])).toEqual({
       kind: "serve",
-      folders: ["a", "b"],
+      folder: "../b",
       port: 4000,
       open: false,
     });
   });
 
   it.each([
-    { argv: ["inspect"], folders: [] },
-    { argv: ["inspect", "a", "../b"], folders: ["a", "../b"] },
-  ])("inspects $folders on $argv", ({ argv, folders }) => {
-    expect(parseCommand(argv)).toEqual({ kind: "inspect", folders });
+    { argv: ["inspect"], folder: "." },
+    { argv: ["inspect", "../b"], folder: "../b" },
+  ])("inspects $folder on $argv", ({ argv, folder }) => {
+    expect(parseCommand(argv)).toEqual({ kind: "inspect", folder });
   });
 
   it.each([
+    { argv: ["a", "b"] },
+    { argv: ["inspect", "a", "b"] },
     { argv: ["inspect", "--port", "1"] },
     { argv: ["inspect", "--no-open"] },
     { argv: ["--unknown"] },
@@ -50,16 +53,6 @@ describe("parseCommand", () => {
     { argv: ["--port", "65536"] },
   ])("rejects $argv", ({ argv }) => {
     expect(parseCommand(argv).kind).toBe("invalid");
-  });
-});
-
-describe("agentHomes", () => {
-  it.each([
-    [{}, "/home/me/.claude", "/home/me/.codex"],
-    [{ CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" }, "/home/me/.claude", "/home/me/.codex"],
-    [{ CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" }, "/c", "/x"],
-  ])("follows %j", (env, claudeHome, codexHome) => {
-    expect(agentHomes(env, "/home/me")).toEqual({ claudeHome, codexHome });
   });
 });
 
@@ -104,18 +97,13 @@ describe("run", () => {
     rmSync(webRoot, { recursive: true, force: true });
   });
 
-  const snapshot = { at: 1, islands: [], navigators: [] };
-  const world = {
-    snapshot: () => snapshot,
-    look: vi.fn(() => Promise.resolve(undefined)),
-  };
+  const history: HistoryReport = { name: "x", seed: 1, files: [], commits: [] };
   const host = () => ({
     webRoot,
     out: vi.fn(),
     err: vi.fn(),
     open: vi.fn(),
-    look: vi.fn(() => Promise.resolve(world)),
-    clock: () => 1,
+    look: vi.fn(() => Promise.resolve({ read: () => Promise.resolve(history) })),
   });
 
   it("prints help to standard output", async () => {
@@ -131,23 +119,22 @@ describe("run", () => {
     expect(around.out).not.toHaveBeenCalled();
   });
 
-  it("prints the snapshot as JSON and starts nothing", async () => {
+  it("prints the history as JSON and starts nothing", async () => {
     const around = host();
     expect(await run(["inspect", "folder"], around)).toEqual({ exitCode: 0 });
-    expect(around.look).toHaveBeenCalledWith(["folder"]);
-    // What the page is sent a moment later belongs to the output as well.
-    expect(world.look).toHaveBeenCalledWith(1);
-    expect(JSON.parse(String(around.out.mock.calls[0]?.[0]))).toEqual(snapshot);
+    expect(around.look).toHaveBeenCalledWith("folder");
+    expect(JSON.parse(String(around.out.mock.calls[0]?.at(0)))).toEqual(history);
     expect(around.open).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["a folder it cannot read", new FolderError(new Error("/private/path"))],
-    ["anything else", new Error("/private/path")],
-  ])("exits with 1 on %s without repeating what was read", async (_label, error) => {
+    ["inspect", "a folder outside any repository", new NotARepositoryError()],
+    ["inspect", "anything else", new Error("/private/path")],
+    ["--no-open", "a page without a repository", new NotARepositoryError()],
+  ])("exits %s with 1 on %s, without repeating a path", async (arg, _label, error) => {
     const around = host();
     around.look.mockRejectedValue(error);
-    expect(await run(["inspect"], around)).toEqual({ exitCode: 1 });
+    expect(await run([arg], around)).toEqual({ exitCode: 1 });
     expect(around.out).not.toHaveBeenCalled();
     expect(around.err).toHaveBeenCalledOnce();
     expect(around.err).not.toHaveBeenCalledWith(expect.stringContaining("/private"));

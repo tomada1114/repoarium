@@ -15,18 +15,19 @@ else — no personal skills, sub-agents or settings — so never rely on one bei
 
 ## Overview
 
-`npx repoarium` opens one floating cyberspace in which every repository you work in is
-an island. You can tell that Claude Code or Codex is working from the state of the
-world, and a 20-second video of it growing is made to be shared.
+`npx repoarium`, run inside a Git repository, plays its whole history as one floating
+island that grows in about 12 seconds inside a glass vessel, and ends on a picture and a
+number made to be shared. Lines added and lines removed count the same.
 [docs/product/requirements.md](docs/product/requirements.md) says what it is, what is
 undecided, and which stage comes next; read it before designing anything a user sees.
 
 - **What decides between options:** fun to watch, striking, cool enough to share,
   something anyone wants to try — in that order.
-- **Never:** write to a repository, an agent's configuration or the home directory; call
-  an LLM; open a network connection beyond `127.0.0.1`; read out conversation, command
-  text, diffs or commit messages; borrow an existing franchise's names or designs.
-- **Not in the first release:** requirements section 8.
+- **Never:** write to a repository or the home directory; call an LLM; open a network
+  connection beyond `127.0.0.1`; read commit messages, diff bodies or authors; let
+  anything but counts of the current code leave Git; borrow an existing franchise's
+  names or designs.
+- **Not in the first release:** requirements section 7.
 
 It is an ESM-only TypeScript command published to npm, with no import surface.
 Development runs on Node 24; the published floor is `engines.node`. pnpm 11 is the
@@ -87,11 +88,11 @@ edit is slow enough that it stops being run at all.
 ## Architecture
 
 ```
-src/          # the command: options, local server, readers of agents and Git (no dependencies)
+src/          # the command: options, local server, reader of Git (no dependencies)
 web/
 ├── index.html
 └── src/
-    ├── core/ # what the world is at time t: pure, no DOM, no clock
+    ├── core/ # what the island is at time t: pure, no DOM, no clock
     ├── view/ # draws that moment with Three.js, encodes the video
     └── main.ts
 ```

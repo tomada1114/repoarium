@@ -18,14 +18,11 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isolatedGitEnv } from "../scripts/lib/git-env.mjs";
-import { run } from "../src/cli.js";
-import { World, type WorldOptions } from "../src/observe.js";
-import type { Snapshot } from "../src/report.js";
+import { lookAt, run } from "../src/cli.js";
+import type { HistoryReport } from "../src/report.js";
 
 /** Stands in every place that must never be shown. */
 const SECRET = "PLANTED";
-const NOW = 1_800_000_000;
-const ME = "me@example.com";
 
 let root: string;
 let home: string;
@@ -65,6 +62,11 @@ function git(cwd: string, args: readonly string[], at = 1_700_000_000): string {
   });
 }
 
+function init(repo: string, ...options: string[]): void {
+  mkdirSync(repo, { recursive: true });
+  git(repo, ["init", "-q", ...options]);
+}
+
 function commit(cwd: string, at: number, ...options: string[]): void {
   git(cwd, ["add", "-A"]);
   git(cwd, ["commit", "-q", "-m", `${SECRET} message`, ...options], at);
@@ -72,14 +74,16 @@ function commit(cwd: string, at: number, ...options: string[]): void {
 
 function makeIsland(): string {
   const repo = inHome("work", "island");
-  mkdirSync(repo, { recursive: true });
-  git(repo, ["init", "-q", "-b", `${SECRET}-branch`]);
-  write(path.join(repo, `${SECRET}-src`, `${SECRET}.ts`), "one\ntwo\n");
-  write(path.join(repo, ".gitattributes"), "*.ts diff=trapped\n");
+  init(repo, "-b", `${SECRET}-branch`);
+  const file = path.join(repo, `${SECRET}-src`, `${SECRET}.ts`);
+  write(file, "one\ntwo\n");
+  write(path.join(repo, ".gitattributes"), "*.ts diff=trapped\n*.dat filter=trapped\n");
   commit(repo, 1_700_000_000);
-  write(path.join(repo, `${SECRET}-src`, "other.ts"), "x\n");
+  write(path.join(repo, `${SECRET}-docs`, "other.md"), "x\n");
+  write(path.join(repo, "package-lock.json"), "{}\n");
   commit(repo, 1_700_000_100, `--author=${SECRET} Person <${SECRET}@example.com>`);
-  write(path.join(repo, `${SECRET}-src`, `${SECRET}.ts`), "one\nthree\nfour\n");
+  write(file, `one\nthree\nfunction ${SECRET}() {}\n`);
+  write(path.join(repo, "kept.dat"), "one\n");
   git(repo, [
     "config",
     "gpg.program",
@@ -91,36 +95,29 @@ function makeIsland(): string {
   commit(repo, 1_700_000_200, "-S");
   rmSync(path.join(traps, "gpg"));
 
-  write(path.join(repo, `${SECRET}-src`, `${SECRET}.ts`), `${SECRET}\n`);
+  write(file, `${SECRET}\n${"function later() {}\n".repeat(9)}`);
+  write(path.join(repo, "kept.dat"), "two\n");
   write(path.join(repo, `${SECRET}-new`, "untracked.ts"), SECRET);
   const settings: readonly (readonly [string, string])[] = [
     ["remote.origin.url", `https://${SECRET}.example/x.git`],
     ["log.showSignature", "true"],
+    ["log.showRoot", "false"],
+    ["grep.patternType", "fixed"],
+    ["grep.lineNumber", "true"],
+    ["grep.column", "true"],
     ["core.fsmonitor", trap("fsmonitor", "exit 1")],
     ["diff.external", trap("external", "")],
     ["diff.trapped.textconv", trap("textconv", 'cat "$1"')],
+    ["filter.trapped.clean", trap("clean", "cat")],
   ];
   for (const [key, value] of settings) git(repo, ["config", key, value]);
-  return repo;
-}
-
-function makeFiltered(): string {
-  const repo = inHome("work", "filtered");
-  mkdirSync(repo, { recursive: true });
-  git(repo, ["init", "-q"]);
-  write(path.join(repo, "data.dat"), "one\n");
-  write(path.join(repo, ".gitattributes"), "*.dat filter=trapped\n");
-  commit(repo, 1_700_001_000);
-  git(repo, ["config", "filter.trapped.clean", trap("clean", "cat")]);
-  write(path.join(repo, "data.dat"), "two\n");
   return repo;
 }
 
 /** A clone without old file contents, which Git would fetch when asked to diff. */
 function makePartial(port: number): string {
   const origin = path.join(root, "origin");
-  mkdirSync(origin);
-  git(origin, ["init", "-q"]);
+  init(origin);
   write(path.join(origin, "src", "a.go"), "one\n");
   commit(origin, 1_700_002_000);
   write(path.join(origin, "src", "a.go"), "two\n");
@@ -131,83 +128,6 @@ function makePartial(port: number): string {
   git(home, ["clone", "-q", "--filter=blob:none", `file://${origin}`, repo]);
   git(repo, ["config", "remote.origin.url", `http://127.0.0.1:${String(port)}/x.git`]);
   return repo;
-}
-
-const line = (value: unknown): string => `${JSON.stringify(value)}\n`;
-const iso = (at: number): string => new Date(at * 1000).toISOString();
-
-function makeRecords(repo: string): void {
-  const file = path.join(repo, `${SECRET}-src`, `${SECRET}.ts`);
-  const claude = { cwd: repo, gitBranch: SECRET, sessionId: SECRET, slug: SECRET };
-  write(
-    inHome(".claude", "projects", "p", `${SECRET}.jsonl`),
-    line({ type: "custom-title", title: SECRET }) +
-      line({
-        ...claude,
-        type: "user",
-        timestamp: iso(NOW - 60),
-        message: { content: SECRET },
-      }) +
-      line({
-        ...claude,
-        type: "assistant",
-        timestamp: iso(NOW - 50),
-        costUSD: 7,
-        message: {
-          stop_reason: "tool_use",
-          content: [
-            { type: "thinking", thinking: SECRET },
-            { type: "text", text: SECRET },
-            { type: "tool_use", name: "Bash", input: { command: `echo ${SECRET}` } },
-            {
-              type: "tool_use",
-              name: "Edit",
-              input: { file_path: file, old_string: SECRET, new_string: SECRET },
-            },
-            { type: "tool_use", name: `mcp__${SECRET}`, input: { url: SECRET } },
-          ],
-        },
-      }) +
-      `{"type":"assistant","timestamp":"${SECRET}`,
-  );
-  const event = (at: number, payload: unknown): string =>
-    line({ timestamp: iso(at), type: "event_msg", payload });
-  write(
-    inHome(".codex", "sessions", "2027", "01", "15", `rollout-${SECRET}.jsonl`),
-    line({
-      timestamp: iso(NOW - 40),
-      type: "session_meta",
-      payload: {
-        cwd: repo,
-        thread_source: "subagent",
-        agent_nickname: SECRET,
-        base_instructions: { text: SECRET },
-        git: { repository_url: SECRET, branch: SECRET },
-      },
-    }) +
-      event(NOW - 39, { type: "task_started", turn_id: SECRET }) +
-      event(NOW - 30, {
-        type: "item_completed",
-        item: {
-          type: "CommandExecution",
-          command: [SECRET],
-          cwd: `file://${repo}`,
-          aggregated_output: SECRET,
-          parsed_cmd: [{ type: "unknown", cmd: SECRET }],
-        },
-      }) +
-      event(NOW - 20, {
-        type: "item_completed",
-        item: {
-          type: "FileChange",
-          changes: { [file]: { type: "update", unified_diff: SECRET } },
-          stdout: SECRET,
-        },
-      }) +
-      event(NOW - 10, { type: "task_complete", last_agent_message: SECRET }),
-  );
-  write(inHome(".claude", "settings.json"), `{"secret":"${SECRET}"}`);
-  write(inHome(".codex", "auth.json"), `{"secret":"${SECRET}"}`);
 }
 
 /** Every file with its content, mode and time of change. */
@@ -224,38 +144,31 @@ function fingerprint(folder: string): string[] {
     });
 }
 
-function options(...folders: string[]): WorldOptions {
-  return {
-    claudeHome: inHome(".claude"),
-    codexHome: inHome(".codex"),
-    folders,
-    now: NOW,
-  };
+interface Printed {
+  readonly exitCode: number;
+  readonly out: string;
+  readonly err: string;
 }
 
-async function takeSnapshot(given: WorldOptions): Promise<Snapshot> {
-  const world = await World.open(given);
-  await world.look(given.now);
-  return world.snapshot();
-}
-
-/** The text that the command prints. */
-async function inspect(...folders: string[]): Promise<string> {
-  let printed = "";
-  const { exitCode } = await run(["inspect", ...folders], {
+/** Runs the command as a user would. */
+async function inspect(folder: string): Promise<Printed> {
+  let out = "";
+  let err = "";
+  const { exitCode } = await run(["inspect", folder], {
     webRoot: root,
-    out: (text) => (printed += text),
-    err: (text) => (printed += text),
+    out: (text) => (out += text),
+    err: (text) => (err += text),
     open: () => undefined,
-    look: (given) => World.open(options(...given)),
-    clock: () => NOW,
+    look: lookAt,
   });
-  expect(exitCode).toBe(0);
-  return printed;
+  return { exitCode, out, err };
+}
+
+async function read(folder: string): Promise<HistoryReport> {
+  return (await lookAt(folder)).read(() => undefined);
 }
 
 let island: string;
-let filtered: string;
 let partial: string;
 
 beforeAll(async () => {
@@ -265,7 +178,7 @@ beforeAll(async () => {
   traps = path.join(root, "traps");
   gitCalls = path.join(root, "git-calls");
   mkdirSync(traps);
-  write(inHome(".gitconfig"), `[user]\n\tname = ${SECRET}\n\temail = ${ME}\n`);
+  write(inHome(".gitconfig"), `[user]\n\tname = ${SECRET}\n\temail = me@example.com\n`);
   remote = createServer((socket) => {
     connections += 1;
     socket.destroy();
@@ -275,9 +188,7 @@ beforeAll(async () => {
   const port = typeof address === "object" ? (address?.port ?? 0) : 0;
 
   island = makeIsland();
-  filtered = makeFiltered();
   partial = makePartial(port);
-  makeRecords(island);
 
   const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   write(
@@ -303,238 +214,174 @@ afterAll(() => {
 
 describe("inspect", () => {
   it("shows no planted text and no text that is not on the list", async () => {
-    const printed = await inspect(inHome("work"));
-    expect(printed).not.toContain(SECRET);
-    expect(printed).not.toContain(root);
-    expect(printed).not.toContain(ME);
+    const { exitCode, out } = await inspect(island);
+    expect(exitCode).toBe(0);
+    expect(out).not.toContain(SECRET);
+    expect(out).not.toContain(root);
+    expect(out).not.toContain("example.com");
 
     const texts = new Set<string>();
     const keys = new Set<string>();
-    JSON.parse(printed, (key, value: unknown) => {
+    JSON.parse(out, (key, value: unknown) => {
       if (!/^\d*$/.test(key)) keys.add(key);
       if (typeof value === "string") texts.add(value);
       return value;
     });
-    expect([...texts].sort()).toEqual(
-      // Names, kinds of island and kinds of tool.
-      [
-        "circuit-city",
-        "execute",
-        "filtered",
-        "grid",
-        "island",
-        "orbital-port",
-        "partial",
-        "search",
-        "write",
-      ],
-    );
-    expect([...keys].sort()).toEqual(
-      "act added at commits cues district districts files fresh from island islands kind lastAt look name navigators pending removed replies seed since small to touches"
-        .split(" ")
-        .sort(),
-    );
+    expect([...texts].sort()).toEqual([
+      "code",
+      "docs",
+      "island",
+      "markdown",
+      "other",
+      "settings",
+      "typescript",
+    ]);
+    expect([...keys].sort()).toEqual([
+      "at",
+      "changes",
+      "commits",
+      "files",
+      "folder",
+      "functions",
+      "language",
+      "name",
+      "role",
+      "seed",
+    ]);
   });
 
-  it("leaves repositories and settings byte-identical and runs none of their programs", async () => {
+  it("counts every author's lines, and no lockfile or uncommitted change", async () => {
+    const { files, commits } = await read(island);
+    const total = (index: 1 | 2): number =>
+      commits
+        .flatMap(({ changes }) => changes)
+        .reduce((sum, change) => sum + change[index], 0);
+    expect(files.map(({ language }) => language).sort()).toEqual([
+      "markdown",
+      "other",
+      "other",
+      "typescript",
+    ]);
+    expect(commits.map(({ at }) => at)).toEqual([
+      1_700_000_000, 1_700_000_100, 1_700_000_200,
+    ]);
+    // The one that is committed, whatever the user's settings for a search are.
+    expect(files.reduce((sum, { functions }) => sum + functions, 0)).toBe(1);
+    // 2 + 2 lines, then 1, then 2 + 1 added and 1 removed.
+    expect([total(1), total(2)]).toEqual([8, 1]);
+  });
+
+  it("leaves everything byte-identical and runs none of the planted programs", async () => {
     const before = fingerprint(home);
-    await inspect(inHome("work"));
+    await inspect(island);
     expect(fingerprint(home)).toEqual(before);
     expect(readdirSync(traps)).toEqual([]);
   });
 
-  it("opens no connection, not even for a clone with missing contents", async () => {
+  it("opens no connection for a clone with missing contents, and says so", async () => {
     const connect = vi.spyOn(Socket.prototype, "connect");
-    const { islands } = JSON.parse(await inspect(partial)) as Snapshot;
+    await expect(read(partial)).rejects.toMatchObject({
+      code: "ERR_HISTORY_INCOMPLETE",
+    });
+    expect(await inspect(partial)).toMatchObject({ exitCode: 1, out: "" });
     expect(connect).not.toHaveBeenCalled();
     expect(connections).toBe(0);
-    // The paths are known without the contents; the amounts are not.
-    expect(islands.find(({ name }) => name === "partial")?.commits).toEqual([
-      {
-        at: 1_700_002_000,
-        touches: [{ district: 0, files: 1, fresh: 1, added: null, removed: null }],
-      },
-      {
-        at: 1_700_002_100,
-        touches: [{ district: 0, files: 1, fresh: 0, added: null, removed: null }],
-      },
-    ]);
   });
 
   it("makes every Git call read-only, offline and without a file monitor", async () => {
     writeFileSync(gitCalls, "");
-    await inspect(inHome("work"));
+    await inspect(island);
     const calls = readFileSync(gitCalls, "utf8").trim().split("\n");
-    expect(calls.length).toBeGreaterThan(10);
+    expect(calls.length).toBeGreaterThan(2);
     for (const call of calls) {
       expect(call).toMatch(
-        /^0\|1\|\|--no-pager -c core\.fsmonitor=false (?:rev-parse|config|log|ls-tree|ls-files|check-attr|diff) /,
+        /^0\|1\|\|--no-pager -c core\.fsmonitor=false (?:-c log\.showRoot=true )?(?:rev-parse|rev-list|log|grep) /,
       );
     }
-    for (const call of calls.filter((text) => / (?:log|diff) /.test(text))) {
-      expect(call).toContain("--no-ext-diff --no-textconv");
+    const searches = calls.filter((text) => text.includes(" grep "));
+    expect(searches).not.toEqual([]);
+    for (const call of searches) {
+      // Counts only, of what is committed.
+      expect(call).toMatch(
+        / grep --no-textconv --no-recurse-submodules .*-c .* HEAD -- /,
+      );
     }
-  });
-
-  it("reports your own commits, uncommitted change and both agents", async () => {
-    const { islands, navigators } = await takeSnapshot(options());
-    // Without a folder given, only the repository in the records is found.
-    expect(islands).toMatchObject([
-      {
-        name: "island",
-        kind: "circuit-city",
-        districts: [2, 1],
-        commits: [
-          {
-            at: 1_700_000_000,
-            touches: [
-              { district: 0, files: 1, fresh: 1, added: null, removed: null },
-              { district: 1, files: 1, fresh: 1, added: null, removed: null },
-            ],
-          },
-          {
-            at: 1_700_000_200,
-            touches: [{ district: 0, files: 1, fresh: 0, added: null, removed: null }],
-          },
-        ],
-        pending: [
-          { district: 0, files: 1, fresh: 0, added: 1, removed: 3 },
-          { district: 1, files: 1, fresh: 1, added: null, removed: null },
-        ],
-      },
-    ]);
-    const claude = navigators.find(({ small }) => !small);
-    const codex = navigators.find(({ small }) => small);
-    expect(claude).toMatchObject({
-      island: 0,
-      lastAt: NOW - 50,
-      replies: [{ from: NOW - 60, to: null }],
-      cues: [
-        { at: NOW - 50, act: "execute", district: null },
-        { at: NOW - 50, act: "write", district: 0 },
-        { at: NOW - 50, act: "search", district: null },
-      ],
-    });
-    expect(codex).toMatchObject({
-      island: 0,
-      lastAt: NOW - 10,
-      replies: [{ from: NOW - 39, to: NOW - 10 }],
-      cues: [
-        { at: NOW - 30, act: "execute", district: null },
-        { at: NOW - 20, act: "write", district: 0 },
-      ],
-    });
-  });
-
-  it("shows no uncommitted change where a filter program would run", async () => {
-    const { islands } = await takeSnapshot(options(filtered));
-    expect(islands.find(({ name }) => name === "filtered")?.pending).toBeNull();
-  });
-
-  it("counts a worktree as the repository it belongs to", async () => {
-    const tree = path.join(root, "tree");
-    git(filtered, ["worktree", "add", "-q", "--no-checkout", tree]);
-    const { islands } = await takeSnapshot(options(tree, filtered));
-    expect(islands.map(({ name }) => name).sort()).toEqual(["filtered", "island"]);
-  });
-
-  it("does not show a repository without a commit of yours", async () => {
-    const repo = path.join(root, "stranger");
-    mkdirSync(repo);
-    git(repo, ["init", "-q"]);
-    write(path.join(repo, "a.ts"), "1\n");
-    commit(repo, 1_700_003_000, "--author=Me Too <not-me@example.com>");
-    const empty = path.join(root, "empty");
-    mkdirSync(empty);
-    git(empty, ["init", "-q"]);
-    const { islands } = await takeSnapshot(options(repo, empty));
-    expect(islands.map(({ name }) => name)).toEqual(["island"]);
-  });
-
-  it("runs on an empty computer", async () => {
-    const nowhere = path.join(root, "nowhere");
-    expect(
-      await takeSnapshot({
-        claudeHome: nowhere,
-        codexHome: nowhere,
-        folders: [],
-        now: NOW,
-      }),
-    ).toEqual({ at: NOW, islands: [], navigators: [] });
-  });
-
-  it("refuses a folder that cannot be read", async () => {
-    await expect(
-      takeSnapshot(options(path.join(root, "nowhere"))),
-    ).rejects.toMatchObject({ code: "ERR_FOLDER_UNREADABLE" });
+    const logs = calls.filter((text) => text.includes(" log "));
+    expect(logs).not.toEqual([]);
+    for (const call of logs) {
+      expect(call).toContain("--no-show-signature --no-ext-diff --no-textconv");
+    }
   });
 });
 
-describe("World.look", () => {
-  it("says only what is new: commits with amounts, open work, a new island", async () => {
-    const repo = path.join(root, "alive");
-    mkdirSync(repo);
-    git(repo, ["init", "-q"]);
-    write(path.join(repo, "a.ts"), "1\n");
-    commit(repo, NOW - 5000);
-    const claudeHome = path.join(root, "alive-claude");
-    const world = await World.open({
-      claudeHome,
-      codexHome: claudeHome,
-      folders: [repo],
-      now: NOW,
-    });
-    expect(world.snapshot().islands[0]?.pending).toBeNull();
-    expect((await world.look(NOW))?.changes).toEqual([
-      { island: 0, commits: [], pending: [] },
-    ]);
-    expect(await world.look(NOW + 1)).toBeUndefined();
+describe("lookAt", () => {
+  it("finds the repository around a folder inside it", async () => {
+    expect((await read(path.join(island, `${SECRET}-src`))).name).toBe("island");
+  });
 
-    write(path.join(repo, "a.ts"), "1\n2\n3\n");
-    commit(repo, NOW + 2);
-    const added = { district: 0, files: 1, fresh: 0, added: 2, removed: 0 };
-    expect((await world.look(NOW + 3))?.changes).toEqual([
-      { island: 0, commits: [{ at: NOW + 2, touches: [added] }], pending: [] },
-    ]);
-    expect(await world.look(NOW + 4)).toBeUndefined();
-
+  it("names a worktree after the repository it belongs to", async () => {
+    const repo = path.join(root, "main-one");
+    init(repo);
     write(path.join(repo, "a.ts"), "1\n");
-    const tree = path.join(root, "alive-second");
-    mkdirSync(tree);
-    git(tree, ["init", "-q"]);
-    write(path.join(tree, "main.go"), "x\n");
-    commit(tree, NOW + 5);
-    write(
-      path.join(claudeHome, "projects", "p", "s.jsonl"),
-      line({
-        type: "user",
-        cwd: tree,
-        timestamp: iso(NOW + 14),
-        message: { content: SECRET },
-      }),
-    );
-    const update = await world.look(NOW + 15);
-    expect(update).toMatchObject({
-      islands: [{ name: "alive-second", kind: "orbital-port" }],
-      changes: [{ island: 0, commits: [], pending: [{ removed: 2 }] }],
-      navigators: [{ island: 1, since: NOW + 14 }],
-    });
-    expect(JSON.stringify(update)).not.toContain(SECRET);
-    // Half an hour of silence, and it has left.
-    expect((await world.look(NOW + 1900))?.navigators).toEqual([]);
+    commit(repo, 1_700_003_000);
+    const tree = path.join(root, "second-tree");
+    git(repo, ["worktree", "add", "-q", tree]);
+    expect((await read(tree)).name).toBe("main-one");
+  });
+
+  it("follows many commits in order and reports progress up to the end", async () => {
+    const repo = path.join(root, "many");
+    init(repo);
+    for (let index = 0; index < 25; index += 1) {
+      write(path.join(repo, "a.ts"), "1\n".repeat(index + 1));
+      commit(repo, 1_700_004_000 + index);
+    }
+    const shares: number[] = [];
+    const { commits } = await (await lookAt(repo)).read((share) => shares.push(share));
+    expect(commits.map(({ at }) => at - 1_700_004_000)).toEqual([...Array(25).keys()]);
+    expect(commits.every(({ changes }) => changes[0]?.[1] === 1)).toBe(true);
+    expect(shares).toEqual([...shares].sort((a, b) => a - b));
+    expect(shares.at(-1)).toBe(1);
+  });
+
+  it("leaves merge commits out, so that no line counts twice", async () => {
+    const repo = path.join(root, "merged");
+    init(repo, "-b", "main");
+    write(path.join(repo, "a.ts"), "1\n");
+    commit(repo, 1_700_005_000);
+    git(repo, ["switch", "-q", "-c", "side"]);
+    write(path.join(repo, "b.ts"), "1\n2\n");
+    commit(repo, 1_700_005_100);
+    git(repo, ["switch", "-q", "main"]);
+    git(repo, ["merge", "-q", "--no-ff", "-m", "merge", "side"], 1_700_005_200);
+    expect((await read(repo)).commits).toEqual([
+      { at: 1_700_005_000, changes: [[0, 1, 0]] },
+      { at: 1_700_005_100, changes: [[1, 2, 0]] },
+    ]);
+  });
+
+  it("refuses a folder outside any repository, a missing one and an empty one", async () => {
+    const empty = path.join(root, "empty");
+    init(empty);
+    await expect(lookAt(empty)).rejects.toMatchObject({ code: "ERR_NO_HISTORY" });
+    for (const folder of [traps, path.join(root, "nowhere")]) {
+      await expect(lookAt(folder)).rejects.toMatchObject({
+        code: "ERR_NOT_A_REPOSITORY",
+      });
+    }
   });
 });
 
 // Last, because the traps go off here: it proves that they were armed above.
 describe("the planted programs", () => {
   it.each([
-    ["fsmonitor", () => island, ["status"]],
-    ["external", () => island, ["diff"]],
-    ["textconv", () => island, ["log", "-p", "--no-ext-diff"]],
-    ["gpg", () => island, ["log"]],
-    ["clean", () => filtered, ["diff"]],
-  ])("run %s when Git is called without care", (name, repo, args) => {
-    git(repo(), args);
+    ["fsmonitor", ["status"]],
+    ["external", ["diff"]],
+    ["textconv", ["log", "-p", "--no-ext-diff"]],
+    ["gpg", ["log"]],
+    ["clean", ["diff"]],
+  ])("run %s when Git is called without care", (name, args) => {
+    git(island, args);
     expect(existsSync(path.join(traps, name))).toBe(true);
   });
 

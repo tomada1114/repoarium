@@ -15,109 +15,120 @@ body {
   overflow: hidden;
 }
 
-canvas,
-#names {
+canvas {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 
-#overlay,
-#names {
+#world {
+  touch-action: none;
+}
+
+body[data-state="done"] #world {
+  cursor: grab;
+}
+
+body[data-state="done"] #world:active {
+  cursor: grabbing;
+}
+
+#overlay {
   pointer-events: none;
 }
 
-#names {
-  opacity: 0;
-  transition: opacity 0.8s;
+header {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
 }
 
-#names[data-visible="true"] {
-  opacity: 1;
+h1 {
+  margin: 0;
+  max-width: 40vw;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-#names span {
-  position: absolute;
-  top: 0;
-  left: 0;
-  padding: 2px 8px;
-  background: rgb(2 4 14 / 0.7);
+#back,
+nav {
+  display: none;
+}
+
+body[data-close="true"] #back {
+  display: block;
+}
+
+body[data-state="done"] nav {
+  display: flex;
 }
 
 #status {
   position: fixed;
-  top: 64px;
+  top: 50%;
   left: 50%;
   max-width: min(60ch, calc(100vw - 32px));
   margin: 0;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   text-align: center;
-  text-shadow: 0 0 6px #02040e;
   pointer-events: none;
 }
 
-body[data-mode="now"] #status {
-  top: auto;
-  bottom: 24px;
-  opacity: 0;
-  transition: opacity 0.8s;
-}
-
-body[data-mode="now"] #status[data-visible="true"],
-body[data-over="true"] #status {
-  opacity: 1;
+body[data-state="done"] #status {
+  top: 72px;
+  transform: translateX(-50%);
 }
 
 nav {
   position: fixed;
   top: 16px;
   right: 16px;
-  display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-  opacity: 0.35;
-  transition: opacity 0.2s;
 }
 
-nav:hover,
-nav:focus-within {
-  opacity: 1;
-}
-
-body[data-mode="growth"] #turn,
-body[data-mode="now"] nav button:not(#turn),
-body[data-mode="trial"] nav {
-  display: none;
-}
-
-button {
+button,
+select,
+label {
   min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid rgb(159 196 255 / 0.45);
-  background: rgb(4 9 28 / 0.85);
+  box-sizing: border-box;
   color: inherit;
   font: inherit;
+}
+
+button,
+select {
+  padding: 0 12px;
+  border: 1px solid rgb(159 196 255 / 0.4);
+  background: rgb(4 9 28 / 0.85);
   cursor: pointer;
 }
 
-button:hover {
+label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+button:hover,
+select:hover {
   border-color: #9fc4ff;
 }
 
-button:focus-visible {
+:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
 
 button:disabled {
   cursor: progress;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #names,
-  nav {
-    transition: none;
-  }
 }

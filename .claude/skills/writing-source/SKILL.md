@@ -19,6 +19,8 @@ Requirements sections 2, 5 and 6 are contract. In code they mean:
 
 - `src/` never writes a file, never opens an outgoing connection and listens on
   `127.0.0.1` only. A new `node:child_process` call needs a reason in the pull request.
+- The code of the last commit is only ever counted, by Git: its text never enters this
+  process.
 - Only allowlisted fields leave a reader. Extract the field; never pass a record on.
 - The page loads nothing from another origin. Libraries are bundled, so they are
   `devDependencies`; the published package has no runtime dependency.
@@ -30,8 +32,10 @@ Requirements sections 2, 5 and 6 are contract. In code they mean:
   "core/deterministic".
 - `web/src/view/` draws a moment `t`. It keeps no state that depends on the previous
   frame, because the video encoder jumps to any `t`.
-- `#FF2E88` means overcharge and nothing else.
-- A kind of island must be recognisable by outline with colour removed.
+- A line removed grows the island exactly as much as a line added, and removal is never
+  drawn in red or as a loss.
+- Shape comes from the history and a file's role, colour from the language or the chosen
+  palette.
 
 ## Types at boundaries
 

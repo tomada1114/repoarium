@@ -1,201 +1,176 @@
 # repoarium — Requirements
 
-- **Status:** product decisions signed off 2026-12-21. Sections marked _(proposal)_ are
-  the working design: they hold until the prototype or a measurement disproves them, and
-  a change replaces the text here.
+- **Status:** product decisions signed off 2026-12-21, replacing the live view of
+  working agents. Sections marked _(proposal)_ are the working design: they hold until
+  the prototype or a measurement disproves them, and a change replaces the text here.
 - **Platform and stack:** an npm command (`npx repoarium`) that starts a local server
   and opens a Three.js page. ESM-only TypeScript, cut from
   `tomada1114/typescript-template`.
 
 ## 1. Overview
 
-- **What it is:** run `npx repoarium` anywhere and every repository you work in appears
-  as an island floating in one cyberspace, seen from an isometric angle. You can tell
-  that a coding agent is working from the state of the world, without looking at its
-  terminal. A video of about 20 seconds shows your own universe growing, ready to share.
-- **Who it is for:** everyone who uses GitHub. Live activity starts with Claude Code and
-  Codex.
+- **What it is:** run `npx repoarium` inside a Git repository and watch its whole
+  history build one floating island in about 12 seconds. A glass closes over it, and its
+  number is engraved on the base: a picture made to be shared.
+- **Who it is for:** anyone with a Git repository. The more somebody has changed, the
+  more there is to be proud of.
 - **What it competes on, in order:** fun to watch, striking, cool enough to share,
   something anyone wants to try. When two options conflict, this order decides.
 
 ## 2. Hard constraints
 
-1. **Read-only.** Nothing is written to a repository, an agent's configuration or the
-   home directory. The only files created are the ones the user saves from the page.
+1. **Read-only.** Nothing is written to the repository, its configuration or the home
+   directory. The only files created are the ones the user saves from the page.
 2. **No LLM.** No model is called, at build time or run time.
 3. **No network.** No telemetry, no update check, no remote font, no GitHub API. The
-   only listener is on `127.0.0.1`.
-4. **Two agents, both required.** Claude Code and Codex are detected on equal terms. The
-   repository itself is also developed from either one.
+   only listener is on `127.0.0.1`. A public repository is shown once it is cloned.
+4. **Git only.** Records of coding agents, and any other file outside the repository,
+   are not read.
 5. **Own visual identity.** No name, character, insignia or distinctive design of an
    existing game or franchise.
 
-## 3. The world
+## 3. What is shown
 
-| Subject            | Decision                                                                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shape              | One world for all repositories: a core with floating islands. An island is a repository; closer in, its folders are districts                                        |
-| Character          | The main language decides the kind of island (colour, terrain, air)                                                                                                  |
-| Scale of drama     | Highlights are relative to that person's own history; land area follows real size                                                                                    |
-| Overcharge         | Heavy rewriting of one place turns it unstable red-violet; when it settles it becomes a denser crystal. It is never called a bug                                     |
-| Large deletions    | The island or district dissolves into particles and is rebuilt                                                                                                       |
-| Inhabitants        | Voxel navigators. When files change they run there and build scaffolds of light; a commit turns the scaffolds to crystal at once                                     |
-| Temperature        | Quiet normally, vivid only at a change                                                                                                                               |
-| Idle               | Nothing is staged to fill silence, and past scenes are not replayed                                                                                                  |
-| History            | An island is born on the day of your own first commit. Its size is the whole repository; the parts you touched are bright. A clone without your commits is not shown |
-| Signals never used | Commit messages and release tags. Effects come from the amount, breadth, repetition and direction of change                                                          |
+| Subject            | Decision                                                                                                                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| World              | A small world in a glass, as the name says. The island grows above a base of wood and brass; at the end the glass comes down over it and the number is engraved on the plate                                                     |
+| Repository         | One: the one around the current folder, or around the folder given                                                                                                                                                               |
+| Whose work         | Everybody's commits, without telling them apart                                                                                                                                                                                  |
+| Added and removed  | Equal. One line removed grows the island exactly as much as one line added. Neither is ever drawn as a loss, and red is not used for removal                                                                                     |
+| How removal moves  | Blocks break apart and their pieces flow back into the same place, which then grows. The same number of lines gives the same land, whichever they were; what was removed also runs through it as water                           |
+| Scale              | One ruler for everybody, compressed: more change is a larger island. A short history gets a closer camera and a shorter film                                                                                                     |
+| Highlights         | Relative to that repository's own history                                                                                                                                                                                        |
+| Colour             | Each block has the colour people associate with its language. The viewer can switch to another palette                                                                                                                           |
+| Difference         | Two repositories are told apart by outline alone, with the colour removed. How the work was spread shapes the land, and a name on the plate says what it became. Kinds, never grades: each one has to look as good as the others |
+| Shape              | From the history and from what a file is for, never from the language                                                                                                                                                            |
+| Meaning of code    | Windows are functions, bridges join files that change together, the shape of a building says what its files are for. Counts only: nothing is rated, and no quality or complexity is judged                                       |
+| Characters         | None. The island and the number are the subject                                                                                                                                                                                  |
+| Another day        | The same history looks different later: the time of day and the season of the run decide the light and what drifts in the glass, and the last seven days are shown for themselves. Nothing is stored for this                    |
+| Light              | Restrained. Shapes read before glow. Ordinary days have only the touch of a landing: a dip, a ripple, a little dust. Spectacle belongs to highlights and the ending                                                              |
+| Live activity      | None. Reload the page to read the history again                                                                                                                                                                                  |
+| Signals never used | Commit messages, diff bodies, authors and release tags                                                                                                                                                                           |
 
-### 3.1 Form _(proposal)_
+### 3.1 The island _(proposal)_
 
-- Parallel projection from above at an angle. Rotation in 90° steps, three zoom levels:
-  world, island, district.
-- The core is a floating polyhedron; only its pulse rate follows total activity.
-- An island is a set of tiles whose area is logarithmic in file count. The same
-  repository always has the same shape and place, and a new island never moves another.
-- At most 12 districts, from top-level folders; the rest share one. Low crystals and
-  monoliths only, so a running navigator is never hidden.
-- Paths of light join the core to each island. Import relations are not analysed.
+- Ground is a disc of square plots whose radius follows the logarithm of all lines
+  changed. Its coast bulges where the history was busy, read clockwise from first to
+  last commit.
+- The days decide the land. One day with at least half of all lines: a volcano, with a
+  glowing mouth and lava down its front. The three largest days with at least 40%:
+  snow-capped peaks, one for each of those days that has at least 8%. Otherwise
+  terraces: pale steps without files down to the coast, with more of them after 30 and
+  100 days of work where there is room. A small volcano is steeper and has a shore of
+  bare rock, or it would look like a block. A summit rises in the film during the day it
+  stands for.
+- Folders decide the coast. When the lines are spread as widely as over five equal
+  folders, and there is room, each folder is an islet of its own; else one island.
+- Removed lines are water. One, two or three streams from 10%, 25% and 42% of all lines;
+  they run to the coast and fall, and swell as lines are removed. Among islets, the
+  three, six or nine largest have one each if they are large enough.
+- The name on the plate is put together from these: the days with work, the land, and
+  what it is known for, if anything stands out (tests 25%, removed lines 45%, documents
+  75%, settings 40%). For example "one-day volcano of lighthouses".
+- Buildings on a slope are lower, so that they do not hide the mountain.
+- On one island, a top-level folder is a slice. Within a slice the oldest files are in
+  the middle, so the island grows outwards like the rings of a tree.
+- A column's height follows a root of the lines changed on its plot, so that the places
+  of the most work stand out as towers. The three most changed plots carry a crystal.
+- A test is a banded lighthouse, a document a pile of books, a setting a block with a
+  mast; everything else is a plain building. The path decides. Where files share a plot,
+  the role with the most lines changed wins.
+- A window is a function or method in the last commit. A slab has room for eight; a
+  place with more has all of its windows lit. The count is an estimate by the look of
+  each line: within 7% of a real parser on three TypeScript repositories, 0.2% on two
+  Python ones.
+- A bridge joins two files that shared at least three commits, and at least 30% of the
+  commits of either. Commits across more than 12 files are left out. At most nine, one
+  to a place, and only where it clears the roofs and the glass.
+- The same history always gives the same island, on any computer.
 
-| Kind           | Main languages         | Outline and terrain                       | Base colour |
-| -------------- | ---------------------- | ----------------------------------------- | ----------- |
-| Circuit city   | TypeScript, JavaScript | straight blocks, stacked thin plates      | `#38D6FF`   |
-| Data forest    | Python, R              | branching pillars of light                | `#4DFFA6`   |
-| Foundry        | Rust, C, C++           | cracked bedrock, light flowing in grooves | `#FF8A3D`   |
-| Crystal garden | Swift, Kotlin, Dart    | clusters of sharp crystals                | `#FF7AC6`   |
-| Orbital port   | Go, Java, C#           | rings and launch pads                     | `#8C8CFF`   |
-| Archive        | mostly Markdown        | layered slabs and floating pages          | `#FFE08A`   |
+### 3.2 The film _(proposal)_
 
-Any other language is a quiet grid. Kinds must be told apart by outline, not colour
-alone. `#FF2E88` is reserved for overcharge.
+- It starts by itself and stops on the finished island. With reduced motion, the page
+  opens on the finished island.
+- 7 to 13 s, about 12 for an ordinary repository. It starts slowly and gathers speed.
+  Only active days are on the time axis, and a day gets more time the more it changed.
+- An added block lands from above. Removal follows section 3.
+- Up to four days that changed far more than the average are highlights: their blocks
+  whirl in together, the date appears, a wave crosses the base and the camera moves in.
+- When the last seven days before the run changed something, and there is older work,
+  they come last, after a pause: the rest of the island steps back, the places that grew
+  glow, and the picture says "this week" with the lines changed. A week without work
+  leaves this part out; nothing says that it is missing.
+- A bridge is built when its two files change together for the third time.
+- While the glass settles, the island darkens a little and the windows light up one by
+  one, at any hour, as the number of functions is counted up above the glass.
+- A count of lines changed runs from the start. At the end it is engraved on the plate,
+  large, with added and removed below it at equal size, and a small `npx repoarium`.
+- Frames are a function of the history, the moment of the run and the time in the film,
+  so the same input gives the same video. 1080×1080 at 30 fps, MP4; the last frame also
+  as PNG.
 
-### 3.2 Activity _(proposal)_
+| Of the run | Decides                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| Hour       | morning (5–10), day (10–16), evening (16–19) or night                                                |
+| Month      | snow (December–February), petals (March–May), motes or fireflies (June–August), leaves (to November) |
 
-| Signal                          | World                                                        |
-| ------------------------------- | ------------------------------------------------------------ |
-| Read                            | light falls on the district                                  |
-| Write, or a working-tree change | a navigator runs there and builds a scaffold                 |
-| Execute                         | ripples at its feet                                          |
-| Search or an external tool      | an antenna rises above its head                              |
-| Commit                          | scaffolds crystallise together and a wave crosses the island |
+### 3.3 The page _(proposal)_
 
-One session is one navigator; a sub-agent is a half-size copy. Head shape and colour are
-fixed per session. A navigator has three states:
+- After the film: drag or use the arrow keys to turn, click to move in, replay, change
+  the palette, save the video or the image.
+- A small legend in the bottom corners says what things mean: colour is a language, with
+  its share of the lines; loose pieces are removed lines, a crystal is one of the three
+  most changed places, gold is this week. The land, the three shapes, bridges and the
+  number of functions have an entry when they occur. It is in the saved picture as well.
+  Another palette has no language colours, so that part goes.
+- While moved in, a visible button leads back to the whole island. Escape does the same.
+- The repository's name is on the page. It is left out of anything saved unless the user
+  switches it on, and never in a file name.
+- At rest, rendering stops.
 
-| State   | Condition                                        | Appearance             |
-| ------- | ------------------------------------------------ | ---------------------- |
-| Active  | a record within the last 60 s                    | runs and builds        |
-| Focused | silent, but the reply has not ended              | pulses slowly in place |
-| Resting | 10 s after the reply ended, or 10 min of silence | sits, light off        |
+## 4. Data
 
-A push is not shown: nothing that may be read says that one happened.
+| Used                                                                                                                                                                             | Never used                                                                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| commit order and time; per file the number of lines added and removed; path, for its folder, language, role and renames; the number of functions in each file of the last commit | commit messages, diff bodies, earlier contents of files, names and addresses of people, remote URLs, uncommitted work |
 
-The world runs 3 s behind, so that a record arrives before its moment is drawn. One
-district written 24 times within 5 minutes overcharges the places worked on; it settles
-at the next commit there or after 2 minutes without a write.
+- The files of the last commit are searched on this computer, by Git itself, which
+  answers with a number per file. No line of code reaches repoarium or the browser.
+- File and folder names become numbers on the server and never reach the browser.
+- `npx repoarium inspect` prints exactly what the browser would receive.
+- History is what `HEAD` can reach, without merge commits.
+- Lockfiles, generated and vendored files are left out of the picture and of the count.
+  Binary files have no lines.
+- A clone without file contents cannot be counted, and says so instead of guessing.
 
-Waiting for approval cannot be told from a long task, so it is never claimed.
-
-### 3.3 Camera and text _(proposal)_
-
-- The world view holds still by default. The camera moves in only for a crystallising
-  commit, a settling overcharge or a large dissolution: 6 s at most, 60 s apart.
-- Clicking an island moves in, Esc moves out. The reduced-motion setting is respected.
-- Text is island names and one line at the bottom; both fade after 10 s without input.
-
-## 4. The growth video
-
-- About 20 seconds, for the whole world or one island. Square by default, wide and tall
-  as options. The first run opens with it; later runs go straight to the present.
-- It ends on the whole world, an emblem, a short title and a small `npx repoarium` that
-  can be removed. English and Japanese.
-- Repository names are shown on screen and hidden by default in anything saved.
-- Music is synthesised from the history. Sound is off at first, and the video must work
-  without it.
-- _(proposal)_ Only active days are on the time axis. The unit that assembles is the
-  file, not the commit, so a one-commit repository also grows. Three to five highlights
-  come from the person's own history, with no stretch of 5 s without change. Lockfiles,
-  generated and vendored files are left out, and one commit has a ceiling on screen.
-- _(proposal)_ Titles describe how it grew, never how good it is: Big Bang, Phoenix,
-  Archipelago, Monolith, Metamorph.
-- _(proposal)_ Frames are rendered one at a time from fixed records and a fixed seed, so
-  the same input gives the same video. 1080×1080 at 30 fps, MP4; the final frame also as
-  PNG.
-
-## 5. Data
-
-What is taken from an agent's records is time, kind of tool and place only.
-
-| Source        | Used                                                                                                                                      | Never used                                                                    |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Agent records | time; read, write, execute or search; working folder; target folder; whether the reply ended; session identity; whether it is a sub-agent | conversation, reasoning, command text, output, code, URLs, cost               |
-| Git           | commit time, changed paths and amounts, whether the commit is yours, size of uncommitted change                                           | commit messages, diff bodies, other people's names and addresses, remote URLs |
-
-- Record lines also contain conversation, so the claim is exact: the reader extracts the
-  allowed fields and neither stores nor sends the rest.
-- File names become districts on the server and never reach the browser.
-- `npx repoarium inspect` prints exactly what the browser would receive on opening.
-- Lines are counted only for uncommitted change and for commits made while it runs.
-  Counting a whole history takes Git half a minute; naming its files does not.
-- Repositories in the records are found automatically. `npx repoarium <folder>` adds the
-  ones inside a folder. Nothing else is searched.
-- An unreadable or changed record format never breaks the world: it runs on Git alone.
-
-**Codex while it runs** was observed on 2026-12-21 with Codex Desktop 0.179.0, over 7
-minutes and 91 writes. One file per session, `sessions/<year>/<month>/<day>/rollout-*`,
-only ever grows, by whole lines, about 0.05 s after the time written on the line. A
-finished command is recorded only when it ends, so a long one is a silence (170 s seen)
-inside a reply that has not ended. The Codex CLI and IDE extension have not been
-observed; an unknown line still gives its time and nothing else.
-
-What the readers do with it _(proposal)_:
-
-- A session without a record for 30 minutes has no navigator.
-- A worktree counts as its repository. Only your own commits are sent, matched by the
-  `user.email` and `author.email` Git knows there.
-- Districts are sent as numbers and file counts, without the folder's name.
-- Lockfiles, generated and vendored files are left out before anything is counted.
-- Hidden folders and shell scripts do not decide the main language.
-
-## 6. Safety _(proposal)_
+## 5. Safety
 
 - Every Git call sets `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_LAZY_FETCH=1`, and passes
-  `-c core.fsmonitor=false`; diffs add `--no-ext-diff --no-textconv`.
-- A repository's own `filter.*.clean` can run a command during `git status` or
-  `git diff`. No reliable way to stop that is known yet; until one is, an affected
-  island shows no uncommitted change. Affected means that a tracked file has a filter
-  attribute for which such a program is configured.
-- Submodules are not looked into, signatures are not checked and no transport is
-  allowed, because each can run a program or connect.
+  `-c core.fsmonitor=false`; diffs add `--no-ext-diff --no-textconv`, the search
+  `--no-textconv`.
+- The working tree is never compared, so no `filter` program of a repository can run.
+  Signatures are not checked and no transport is allowed.
 - The server listens on `127.0.0.1`, checks Host and Origin, and requires a token made
   for each start. The page's CSP forbids outside connections. Fonts are bundled.
 
-## 7. Performance targets _(proposal)_
+## 6. Performance targets _(proposal)_
 
-- 3 s from command to visible world, after download, for 40 repositories and 20,000
-  commits.
-- At rest, rendering stops and CPU stays under 5%. 30 fps is enough while active.
+- 10 s from command to moving picture for 12,000 commits, 1 s for 600 of ordinary size;
+  one enormous commit can take several seconds by itself. The page shows how far reading
+  is. Measured on an M2 laptop: 7 to 9 s for 12,299 commits, 0.6 s for 570.
+- 60 fps on a laptop while the film runs.
 
-## 8. Not in the first release
+## 7. Not in the first release
 
-Walking the world yourself, an exhibition of well-known open source, agents other than
-Claude Code and Codex, approval notices, import bridges, a time-lapse of today, replay
-of past scenes, controlling an agent, accounts and cloud sync.
+Several repositories at once, a list to choose from, fetching from a host, telling
+people apart, live activity, music, wide and tall video, accounts and cloud sync.
 
-## 9. Stages
+## 8. Stages
 
 A stage starts only after the one before it has passed.
 
-| Stage                 | Contents                                                                                              | Passes when                                                                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 0. Look               | made-up data: three kinds of island, navigators, scaffold to crystal, overcharge, a 20 s growth video | no failure condition below holds, and the owner wants to share it                                                             |
-| 1. Readers            | Claude Code, Codex and Git readers, the allowlist, `inspect`, the safety set                          | planted marker strings never appear in output; repositories and settings are byte-identical after a run; zero network traffic |
-| 2. Present            | real islands, the three states, the camera, stopping at rest                                          | replaying one real day, activity is noticed; section 7 is met                                                                 |
-| 3. Growth and sharing | the video, music, titles and emblems, hidden names, MP4 and PNG                                       | neither one island with 3 commits nor 38 islands drags; a hidden name appears in no image or file name                        |
-| 4. Release            | English and Japanese README opening with the video, npm, MIT                                          | `npx repoarium` works on a clean Mac and Linux                                                                                |
-
-**Stage 0 fails if** any of these holds:
-
-1. With the window at the edge of vision, the start of activity is missed for 30 s in
-   more than 3 of 10 tries.
-2. A video of 3 repositories and 50 commits has 5 s or more without change.
-3. At 500 px wide, silent and without names, the kinds of island cannot be told apart.
+| Stage        | Contents                                                | Passes when                                                                                 |
+| ------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 0. Prototype | a real history as film, last picture, palettes and page | the owner wants to share it; neither 3 commits nor 12,000 drags                             |
+| 1. Trust     | the promises of sections 2, 4 and 5 under test          | planted marker strings never appear in output; the repository is byte-identical after a run |
+| 2. Release   | README opening with the video, npm, MIT                 | `npx repoarium` works on a clean Mac and Linux                                              |
